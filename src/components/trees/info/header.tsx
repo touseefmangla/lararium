@@ -5,6 +5,8 @@ import { TreeInfo } from '@/types'
 
 import { TypographyH4 } from '@/ui'
 
+import { getTreeName } from '@/utils/tree-name'
+
 import { StatCard } from './stat-card'
 
 interface HeaderProps {
@@ -32,7 +34,7 @@ export async function TreeInfoHeader({ info }: HeaderProps) {
   return (
     <div className="text-ocean-400 w-full">
       <div className="mb-4 flex flex-col gap-1">
-        <TypographyH4>{info.tree.name}</TypographyH4>
+        <TypographyH4>{getTreeName(info.tree, locale)}</TypographyH4>
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs opacity-70">
           <span>{t_enums('human')}</span>
           {info.tree.deletionRequest && (

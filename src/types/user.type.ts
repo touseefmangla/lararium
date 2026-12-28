@@ -8,6 +8,5 @@ export interface User {
   updatedAt: Date
   image: string | null
   password: string | null
-  newsletter: boolean
   language: Language
 }

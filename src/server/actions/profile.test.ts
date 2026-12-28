@@ -15,7 +15,6 @@ vi.mock('@/auth', () => ({ signOut: vi.fn(), auth: vi.fn() }))
 vi.mock('@/server/utils', () => ({
   assertAuthenticated: vi.fn(),
   assertRole: vi.fn(),
-  slugify: vi.fn((s: string) => s.toLowerCase().replace(/\s+/g, '-')),
   getChanges: vi.fn(),
   checkTreeAccess: vi.fn(),
   getUserById: vi.fn(),
@@ -39,7 +38,7 @@ beforeEach(() => {
 })
 
 describe('updateProfile', () => {
-  const validValues = { name: 'Alice', email: 'alice@example.com', newsletter: true, language: 'EN' as const }
+  const validValues = { name: 'Alice', email: 'alice@example.com', language: 'EN' as const }
 
   it('returns error when not authenticated', async () => {
     mockAssertAuth.mockRejectedValue(new Error('unauthenticated'))
@@ -53,7 +52,7 @@ describe('updateProfile', () => {
     expect(result.error).toBe(false)
     expect(mockDb.user.update).toHaveBeenCalledWith({
       where: { id: 'user-1' },
-      data: { name: 'Alice', email: 'alice@example.com', newsletter: true, language: 'EN' },
+      data: { name: 'Alice', email: 'alice@example.com', language: 'EN' },
     })
   })
 

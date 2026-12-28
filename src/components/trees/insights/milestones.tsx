@@ -9,6 +9,8 @@ import { Section } from '../info/section'
 
 import type { Milestone } from '@/types'
 
+import { getTreeName } from '@/utils/tree-name'
+
 /**
  * Cross-tree "what's coming up" section on the dashboard. Mirrors the tree
  * hub's upcoming-events layout: three horizontal scrollable strips (birthdays,
@@ -42,7 +44,7 @@ export async function Milestones() {
                   age: b.age ?? 0,
                   daysUntil: b.daysUntil ?? 0,
                 })}
-                secondary={`${b.date ? formatDate(b.date) : ''} · ${b.treeName}`}
+                secondary={`${b.date ? formatDate(b.date) : ''} · ${getTreeName({ name: b.treeName, nameUr: b.treeNameUr }, locale)}`}
               />
             ))}
           </MilestoneStrip>
@@ -62,7 +64,7 @@ export async function Milestones() {
                   yearsAgo: a.yearsAgo ?? 0,
                   type: a.type ?? 'birth',
                 })}
-                secondary={`${a.date ? formatDate(a.date) : ''} · ${a.treeName}`}
+                secondary={`${a.date ? formatDate(a.date) : ''} · ${getTreeName({ name: a.treeName, nameUr: a.treeNameUr }, locale)}`}
               />
             ))}
           </MilestoneStrip>
@@ -77,7 +79,7 @@ export async function Milestones() {
                 primary={t_insights('memory-description', {
                   yearsAgo: m.yearsAgo ?? 0,
                 })}
-                secondary={`${m.date ? formatDate(m.date) : ''} · ${m.treeName}`}
+                secondary={`${m.date ? formatDate(m.date) : ''} · ${getTreeName({ name: m.treeName, nameUr: m.treeNameUr }, locale)}`}
               />
             ))}
           </MilestoneStrip>

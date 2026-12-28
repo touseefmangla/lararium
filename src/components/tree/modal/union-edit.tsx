@@ -55,6 +55,8 @@ export function UnionEditModal({
   const [marriedAt, setMarriedAt] = useState<string>('')
   const [divorcedAt, setDivorcedAt] = useState<string>('')
   const [place, setPlace] = useState<string>('')
+  const [divorced, setDivorced] = useState(false)
+  const [changingPartners, setChangingPartners] = useState(false)
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
@@ -65,15 +67,16 @@ export function UnionEditModal({
       setMarriedAt('')
       setDivorcedAt('')
       setPlace('')
+      setDivorced(false)
     } else if (union) {
       setSpouseA(union.spouseAId)
       setSpouseB(union.spouseBId ?? '')
       setMarriedAt(union.marriedAt ? new Date(union.marriedAt).toISOString().split('T')[0] : '')
-      setDivorcedAt(
-        union.divorcedAt ? new Date(union.divorcedAt).toISOString().split('T')[0] : ''
-      )
+      setDivorcedAt(union.divorcedAt ? new Date(union.divorcedAt).toISOString().split('T')[0] : '')
       setPlace(union.place ?? '')
+      setDivorced(!!union.divorcedAt)
     }
+    setChangingPartners(false)
     setSaving(false)
   }, [open, isCreate, createSeed, union])
 
@@ -84,6 +87,12 @@ export function UnionEditModal({
     { value: SENTINEL_NONE, label: t_toasts('union-edit-no-partner') },
     ...options,
   ]
+
+  const partnerNames = [spouseA, spouseB]
+    .filter((id) => id && id !== SENTINEL_NONE)
+    .map((id) => nodes.find((node) => node.id === id)?.fullName)
+    .filter(Boolean)
+    .join(' & ')
 
   const divorcedBeforeMarried =
     !!marriedAt && !!divorcedAt && new Date(divorcedAt) < new Date(marriedAt)
@@ -107,10 +116,13 @@ export function UnionEditModal({
       (spouse) => spouse.deathDate && new Date(divorcedAt) >= new Date(spouse.deathDate)
     )
 
+  const missingDivorceDate = divorced && !divorcedAt
+
   const canSave =
     !!spouseA &&
     spouseA !== spouseB &&
     (spouseB === '' || spouseB !== spouseA) &&
+    !missingDivorceDate &&
     !divorcedBeforeMarried &&
     !marriedBeforeBirth &&
     !marriedAfterDeath &&
@@ -140,34 +152,53 @@ export function UnionEditModal({
             {isCreate ? t_toasts('union-create-title') : t_toasts('union-edit-title')}
           </DialogTitle>
           <DialogDescription className="my-2">
-            {isCreate
-              ? t_toasts('union-create-description')
-              : t_toasts('union-edit-description')}
+            {isCreate ? t_toasts('union-create-description') : t_toasts('union-edit-description')}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4 py-2">
+          <div className="flex flex-col gap-2 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-base font-bold">{partnerNames}</span>
+              {!isCreate && !changingPartners && (
+                <button
+                  type="button"
+                  className="text-ocean-300 hover:text-ocean-400 text-xs underline"
+                  onClick={() => setChangingPartners(true)}
+                  disabled={saving}
+                >
+                  {t_toasts('union-edit-change-partners')}
+                </button>
+              )}
+            </div>
+            {!isCreate && changingPartners && (
+              <>
+                <label className="flex flex-col gap-1">
+                  <span className="text-ocean-300 font-medium">
+                    {t_toasts('union-edit-spouse-a')}
+                  </span>
+                  <SearchableSelect
+                    options={options}
+                    value={spouseA}
+                    onValueChange={setSpouseA}
+                    disabled={saving}
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-ocean-300 font-medium">
+                    {t_toasts('union-edit-spouse-b')}
+                  </span>
+                  <SearchableSelect
+                    options={optionsWithNone}
+                    value={spouseB || SENTINEL_NONE}
+                    onValueChange={(v) => setSpouseB(v === SENTINEL_NONE ? '' : v)}
+                    disabled={saving}
+                  />
+                </label>
+              </>
+            )}
+          </div>
           <label className="flex flex-col gap-1 text-sm">
-            <span className="text-ocean-300 font-medium">{t_toasts('union-edit-spouse-a')}</span>
-            <SearchableSelect
-              options={options}
-              value={spouseA}
-              onValueChange={setSpouseA}
-              disabled={saving || isCreate}
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-ocean-300 font-medium">{t_toasts('union-edit-spouse-b')}</span>
-            <SearchableSelect
-              options={optionsWithNone}
-              value={spouseB || SENTINEL_NONE}
-              onValueChange={(v) => setSpouseB(v === SENTINEL_NONE ? '' : v)}
-              disabled={saving || isCreate}
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-ocean-300 font-medium">
-              {t_toasts('union-edit-married-at')}
-            </span>
+            <span className="text-ocean-300 font-medium">{t_toasts('union-edit-married-at')}</span>
             <Input
               type="date"
               className="w-fit"
@@ -186,28 +217,49 @@ export function UnionEditModal({
               </span>
             )}
           </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-ocean-300 font-medium">
-              {t_toasts('union-edit-divorced-at')}
-            </span>
-            <Input
-              type="date"
-              className="w-fit"
-              value={divorcedAt}
-              onChange={(e) => setDivorcedAt(e.target.value)}
-              disabled={saving}
-            />
-            {divorcedBeforeMarried && (
-              <span className="text-destructive text-xs">
-                {t_errors('error-divorced-before-married')}
-              </span>
+          <div className="flex flex-col gap-1 text-sm">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={divorced}
+                onChange={(e) => {
+                  setDivorced(e.target.checked)
+                  if (!e.target.checked) setDivorcedAt('')
+                }}
+                disabled={saving}
+              />
+              <span className="text-ocean-300 font-medium">{t_toasts('union-edit-divorced')}</span>
+            </label>
+            {divorced && (
+              <>
+                <span className="text-ocean-300 mt-1 font-medium">
+                  {t_toasts('union-edit-divorced-at')}
+                </span>
+                <Input
+                  type="date"
+                  className="w-fit"
+                  value={divorcedAt}
+                  onChange={(e) => setDivorcedAt(e.target.value)}
+                  disabled={saving}
+                />
+                {missingDivorceDate && (
+                  <span className="text-destructive text-xs">
+                    {t_errors('error-divorce-date-required')}
+                  </span>
+                )}
+                {divorcedBeforeMarried && (
+                  <span className="text-destructive text-xs">
+                    {t_errors('error-divorced-before-married')}
+                  </span>
+                )}
+                {divorcedAfterDeath && (
+                  <span className="text-destructive text-xs">
+                    {t_errors('error-divorced-after-death')}
+                  </span>
+                )}
+              </>
             )}
-            {divorcedAfterDeath && (
-              <span className="text-destructive text-xs">
-                {t_errors('error-divorced-after-death')}
-              </span>
-            )}
-          </label>
+          </div>
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-ocean-300 font-medium">{t_toasts('union-edit-place')}</span>
             <Input

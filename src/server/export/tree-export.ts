@@ -222,7 +222,7 @@ async function getReadableTree(slug: string, userId: string) {
       id: true,
       slug: true,
       name: true,
-      newsletter: true,
+      nameUr: true,
       createdAt: true,
       updatedAt: true,
       accesses: { where: { userId }, select: { role: true } },
@@ -262,7 +262,7 @@ export async function collectTreeJsonExport(
       id: ids.tree,
       slug: tree.slug,
       name: tree.name,
-      newsletter: tree.newsletter,
+      nameUr: tree.nameUr ?? null,
       createdAt: tree.createdAt,
       updatedAt: tree.updatedAt,
       deletionRequest: tree.deletionRequest

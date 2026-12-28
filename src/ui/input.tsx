@@ -1,4 +1,7 @@
+'use client'
+
 import * as React from 'react'
+import { useLocale } from 'next-intl'
 
 import { cn } from '@/utils'
 import { Calendar } from 'lucide-react'
@@ -14,20 +17,47 @@ export const InputGlobalStyles = cn(
   'disabled:cursor-not-allowed disabled:opacity-50 transition-shadow duration-200'
 )
 
+const LTR_INPUT_TYPES = ['date', 'number', 'email', 'password', 'url', 'tel']
+
+/**
+ * Text direction props for free-text fields. In the Urdu locale, text fields default to
+ * right-to-left Urdu input with the Nastaliq font, while date/number/email/password/url
+ * fields stay left-to-right. A caller-provided `dir` always wins.
+ * @param dir {string | undefined} - Caller-provided direction
+ * @param type {string | undefined} - Input type; omit for textareas
+ */
+export function useTextDirection(
+  dir?: string,
+  type?: string
+): { rtl: boolean; dir?: string; lang?: string; className?: string } {
+  const isUrdu = useLocale() === 'ur'
+  const isTextLike = type === undefined || type === 'text' || type === 'search'
+
+  if (dir !== undefined) return { rtl: dir === 'rtl', dir }
+  if (isUrdu && isTextLike) {
+    return { rtl: true, dir: 'rtl', lang: 'ur', className: 'font-urdu leading-[2.2]' }
+  }
+  if (isUrdu && LTR_INPUT_TYPES.includes(type!)) return { rtl: false, dir: 'ltr' }
+  return { rtl: false }
+}
+
 const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ className, type, ...props }, ref) => {
+  ({ className, type, dir, ...props }, ref) => {
     const isDate = type === 'date'
+    const { rtl, className: directionClassName, ...direction } = useTextDirection(dir, type)
 
     return (
       <div className="relative w-fit">
         <input
           type={type}
           ref={ref}
-          className={cn(InputGlobalStyles, 'pr-8', className, {
+          {...direction}
+          className={cn(InputGlobalStyles, rtl ? 'pl-8' : 'pr-8', directionClassName, className, {
             'cursor-pointer appearance-none': isDate,
             '[&::-webkit-calendar-picker-indicator]:opacity-0': isDate,
             '[&::-webkit-calendar-picker-indicator]:absolute': isDate,
-            '[&::-webkit-calendar-picker-indicator]:right-0': isDate,
+            '[&::-webkit-calendar-picker-indicator]:right-0': isDate && !rtl,
+            '[&::-webkit-calendar-picker-indicator]:left-0': isDate && rtl,
             '[&::-webkit-calendar-picker-indicator]:w-full': isDate,
             '[&::-webkit-calendar-picker-indicator]:h-full': isDate,
           })}
@@ -35,7 +65,12 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
         />
 
         {isDate && (
-          <Calendar className="text-ocean-200 pointer-events-none absolute top-1/2 right-3 h-4 w-4 -translate-y-1/2" />
+          <Calendar
+            className={cn(
+              'text-ocean-200 pointer-events-none absolute top-1/2 h-4 w-4 -translate-y-1/2',
+              rtl ? 'left-3' : 'right-3'
+            )}
+          />
         )}
       </div>
     )
@@ -44,10 +79,19 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
 Input.displayName = 'Input'
 
 const Textarea = React.forwardRef<HTMLTextAreaElement, TextareaProps>(
-  ({ className, ...props }, ref) => {
+  ({ className, dir, ...props }, ref) => {
+    const { rtl: _rtl, className: directionClassName, ...direction } = useTextDirection(dir)
+
     return (
       <textarea
-        className={cn(InputGlobalStyles, 'resize-none', 'min-h-[100px]', className)}
+        {...direction}
+        className={cn(
+          InputGlobalStyles,
+          'resize-none',
+          'min-h-[100px]',
+          directionClassName,
+          className
+        )}
         ref={ref}
         {...props}
       />

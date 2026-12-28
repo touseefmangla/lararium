@@ -3,17 +3,21 @@
 import React from 'react'
 import {
   ChevronLeft,
-  NotebookPen,
   Plus,
   Maximize,
   Crosshair,
   ImageDown,
   LoaderIcon,
+  MousePointer2,
+  Hand,
+  Pencil,
 } from 'lucide-react'
 import Link from 'next/link'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 
-import { cn } from '@/utils'
+import { cn, getTreeName } from '@/utils'
+
+import { CanvasTool } from '@/hooks'
 
 import { Tree } from '@/types'
 
@@ -26,6 +30,11 @@ interface TreeOverlayProps {
   onFocus: () => void
   onExportImage: () => void
   exportingImage: boolean
+  tool: CanvasTool
+  onToolChange: (tool: CanvasTool) => void
+  showToolSwitch: boolean
+  editEnabled: boolean
+  onToggleEdit: () => void
 }
 
 function ToolButton({
@@ -33,9 +42,11 @@ function ToolButton({
   onClick,
   children,
   className,
+  active,
 }: {
   label: string
   onClick: () => void
+  active?: boolean
   children: React.ReactNode
   className?: string
 }) {
@@ -45,11 +56,13 @@ function ToolButton({
       onClick={onClick}
       title={label}
       aria-label={label}
+      aria-pressed={active}
       className={cn(
         'text-ocean-300 hover:text-ocean-400 hover:bg-ocean-100/40',
         'flex h-8 w-8 cursor-pointer items-center justify-center rounded-full',
         'transition-[transform,color,background-color] duration-150 hover:scale-110',
         'focus-visible:ring-ocean-200 outline-none focus-visible:ring-2',
+        active && 'bg-ocean-100/60 text-ocean-400',
         className
       )}
     >
@@ -96,9 +109,15 @@ export function TreeOverlay({
   onFocus,
   onExportImage,
   exportingImage,
+  tool,
+  onToolChange,
+  showToolSwitch,
+  editEnabled,
+  onToggleEdit,
 }: TreeOverlayProps) {
   const t_common = useTranslations('common')
   const t_trees = useTranslations('trees')
+  const locale = useLocale()
   const t_treeInfo = useTranslations('tree-info')
 
   return (
@@ -120,9 +139,9 @@ export function TreeOverlay({
             'text-ocean-400 px-2 text-sm font-bold sm:text-base',
             'line-clamp-2 max-w-56 leading-tight sm:max-w-[20rem]'
           )}
-          title={tree.name}
+          title={getTreeName(tree, locale)}
         >
-          {tree.name}
+          {getTreeName(tree, locale)}
         </span>
         {tree.deletionRequest && (
           <span className="bg-ocean-100/60 text-ocean-400 rounded-full px-2 py-0.5 text-xs font-bold">
@@ -130,9 +149,34 @@ export function TreeOverlay({
           </span>
         )}
         <div className="bg-ocean-200/60 mx-1 h-5 w-px" />
-        <ToolLink href={`/trees/notes/${tree?.slug}?from=view`} label={t_common('notes')}>
-          <NotebookPen size={18} />
-        </ToolLink>
+        {showToolSwitch && (
+          <>
+            <ToolButton
+              onClick={() => onToolChange('select')}
+              label={`${t_common('tool-select')} (V)`}
+              active={tool === 'select'}
+            >
+              <MousePointer2 size={18} />
+            </ToolButton>
+            <ToolButton
+              onClick={() => onToolChange('pan')}
+              label={`${t_common('tool-pan')} (H)`}
+              active={tool === 'pan'}
+            >
+              <Hand size={18} />
+            </ToolButton>
+          </>
+        )}
+        {!readonly && (
+          <ToolButton
+            onClick={onToggleEdit}
+            label={`${t_common('tool-edit')} (E)`}
+            active={editEnabled}
+          >
+            <Pencil size={18} />
+          </ToolButton>
+        )}
+        {(showToolSwitch || !readonly) && <div className="bg-ocean-200/60 mx-1 h-5 w-px" />}
         <ToolButton onClick={onResetView} label={t_common('reset-view')}>
           <Maximize size={18} />
         </ToolButton>

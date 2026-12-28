@@ -1,39 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { slugify, calculateDaysUntil, isInCurrentWeekOfYear } from './utils'
-
-describe('slugify', () => {
-  it('converts basic string to slug', () => {
-    expect(slugify('Hello World')).toBe('hello-world')
-  })
-
-  it('removes diacritics', () => {
-    expect(slugify('Crème Brûlée')).toBe('creme-brulee')
-  })
-
-  it('removes special characters', () => {
-    expect(slugify('Family & Friends!')).toBe('family-friends')
-  })
-
-  it('collapses multiple hyphens', () => {
-    expect(slugify('a---b')).toBe('a-b')
-  })
-
-  it('trims leading and trailing hyphens', () => {
-    expect(slugify('--hello--')).toBe('hello')
-  })
-
-  it('handles multiple spaces', () => {
-    expect(slugify('hello   world')).toBe('hello-world')
-  })
-
-  it('returns empty string for empty input', () => {
-    expect(slugify('')).toBe('')
-  })
-
-  it('preserves numbers', () => {
-    expect(slugify('Tree 123')).toBe('tree-123')
-  })
-})
+import { calculateDaysUntil, isInCurrentWeekOfYear } from './utils'
 
 describe('calculateDaysUntil', () => {
   afterEach(() => {

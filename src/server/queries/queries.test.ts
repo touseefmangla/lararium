@@ -113,7 +113,7 @@ describe('getTreeRoots', () => {
     const edges = [{ id: 'e1', fromNodeId: 'n1', toNodeId: 'n2', type: 'PARENT' }]
 
     mockDb.tree.findFirst.mockResolvedValue(tree)
-    mockDb.treeNode.findMany.mockResolvedValue(nodes)
+    mockDb.treeNode.findMany.mockResolvedValueOnce(nodes).mockResolvedValueOnce([])
     mockDb.treeEdge.findMany.mockResolvedValue(edges)
     mockDb.union.findMany.mockResolvedValue([])
 
@@ -123,6 +123,61 @@ describe('getTreeRoots', () => {
     expect(result).toHaveProperty('unions', [])
     expect(result.nodes).toHaveLength(1)
     expect(result.nodes![0].fullName).toBe('Alice')
+  })
+
+  describe('cross-tree links', () => {
+    const ref = (id: string, linkedNodeId: string | null, slug: string) => ({
+      id,
+      linkedNodeId,
+      tree: { name: slug, nameUr: null, slug },
+    })
+    const link = (nodeId: string, slug: string, own: boolean) => ({
+      nodeId,
+      treeName: slug,
+      treeNameUr: null,
+      treeSlug: slug,
+      own,
+    })
+
+    const load = async (
+      linkedNodeId: string | null,
+      targets: ReturnType<typeof ref>[],
+      referrers: ReturnType<typeof ref>[]
+    ) => {
+      mockDb.tree.findFirst.mockResolvedValue({ id: 't1' })
+      mockDb.treeNode.findMany.mockResolvedValueOnce([{ id: 'n1', linkedNodeId, taggedIn: [] }])
+      if (linkedNodeId) mockDb.treeNode.findMany.mockResolvedValueOnce(targets)
+      mockDb.treeNode.findMany.mockResolvedValueOnce(referrers)
+      mockDb.treeEdge.findMany.mockResolvedValue([])
+      mockDb.union.findMany.mockResolvedValue([])
+      const result = await getTreeRoots('family')
+      return result.nodes![0].links
+    }
+
+    it('includes members of other trees that link here', async () => {
+      const links = await load(null, [], [ref('x1', 'n1', 'b'), ref('y1', 'n1', 'c')])
+      expect(links).toEqual([link('x1', 'b', false), link('y1', 'c', false)])
+    })
+
+    it('dedupes mutual links, keeping the own one', async () => {
+      const links = await load('x1', [ref('x1', 'n1', 'b')], [ref('x1', 'n1', 'b')])
+      expect(links).toEqual([link('x1', 'b', true)])
+    })
+
+    it('only queries trees the user can access, in both directions', async () => {
+      // The db returns nothing for trees without access
+      const links = await load('x1', [], [])
+      expect(links).toEqual([])
+      const tree = { accesses: { some: { userId: 'user-1' } } }
+      expect(mockDb.treeNode.findMany).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ where: { id: { in: ['x1'] }, tree } })
+      )
+      expect(mockDb.treeNode.findMany).toHaveBeenNthCalledWith(
+        3,
+        expect.objectContaining({ where: { linkedNodeId: { in: ['n1'] }, tree } })
+      )
+    })
   })
 
   it('returns error when tree not found', async () => {

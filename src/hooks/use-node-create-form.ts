@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { type z } from 'zod'
 
 import { CreateTreeNodeSchema } from '@/server/schemas'
-import { createTreeNode, createUnion } from '@/server/actions'
+import { createTreeNode, createUnion, deleteTreeNode } from '@/server/actions'
 
 import { Tree } from '@/types'
 
@@ -24,25 +24,36 @@ export function useNodeCreateForm(
       treeId: tree.id,
       fullName: '',
       married: false,
-      spouseName: '',
+      spouseNames: [''],
       servingAs: '',
-      birthPlace: '',
-      deathPlace: '',
     },
   })
 
   const onSubmit = async (values: z.infer<typeof CreateTreeNodeSchema>): Promise<void> => {
-    const { married, spouseName, ...personValues } = values
+    const { married, spouseNames, ...personValues } = values
     const { error, message, nodeId } = await createTreeNode(personValues)
     if (error || !nodeId) {
       toast.error(t_errors(message || 'error'))
       return
     }
 
-    if (married && spouseName) {
-      const spouse = await createTreeNode({ treeId: tree.id, fullName: spouseName })
-      if (!spouse.error && spouse.nodeId) {
-        await createUnion({ treeId: tree.id, spouseAId: nodeId, spouseBId: spouse.nodeId })
+    if (married) {
+      const names = (spouseNames ?? []).filter(Boolean)
+      for (const name of names) {
+        const spouse = await createTreeNode({ treeId: tree.id, fullName: name })
+        if (spouse.error || !spouse.nodeId) {
+          toast.error(t_errors(spouse.message || 'error'))
+          continue
+        }
+        const union = await createUnion({
+          treeId: tree.id,
+          spouseAId: nodeId,
+          spouseBId: spouse.nodeId,
+        })
+        if (union.error) {
+          await deleteTreeNode(spouse.nodeId, tree.id)
+          toast.error(t_errors(union.message || 'error'))
+        }
       }
     }
 

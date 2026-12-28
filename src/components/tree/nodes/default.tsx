@@ -2,15 +2,15 @@
 
 import { useState, useCallback, JSX, useEffect } from 'react'
 import { Position, Handle, NodeProps } from 'reactflow'
-import { Info, ZoomIn } from 'lucide-react'
+import { Info, Link2, ZoomIn } from 'lucide-react'
 import { motion, Variants } from 'framer-motion'
-import { useTranslations } from 'next-intl'
+import { useLocale } from 'next-intl'
 
-import { Picture } from '@/ui'
-
-import { cn, getProfilePicture } from '@/utils'
+import { cn } from '@/utils'
+import { getTreeName } from '@/utils/tree-name'
 
 import { TreeNode } from '@/types'
+import { nodeWidth } from '@/components/tree/layout'
 
 interface StyledNodeProps {
   node: TreeNode
@@ -24,7 +24,10 @@ interface StyledNodeProps {
   hasUnionChildren?: boolean
   hasUnionParents?: boolean
   isRootGeneration?: boolean
-  spouseName?: string | null
+  joinedLeft?: boolean
+  joinedRight?: boolean
+  /** cells of the marriage card this person is on, left to right */
+  groupIds?: string[]
 }
 
 /**
@@ -65,19 +68,6 @@ const bottomExpandVariants: Variants = {
 }
 
 /**
- * Animation variants for the picture content inside
- */
-const pictureContentVariants: Variants = {
-  collapsed: { opacity: 0, y: 10, scale: 0.9 },
-  expanded: {
-    opacity: 1,
-    y: 0,
-    scale: 1,
-    transition: { type: 'spring', stiffness: 300, damping: 25, delay: 0.1 },
-  },
-}
-
-/**
  * Animation variants for the info icon with bounce
  */
 const infoIconVariants: Variants = {
@@ -110,23 +100,25 @@ const handleVariants = {
  * @returns {JSX.Element}
  */
 export function StyledNode({ data, isConnectable }: NodeProps<StyledNodeProps>): JSX.Element {
-  const t_trees = useTranslations('trees')
   const [isHovered, setIsHovered] = useState(false)
   const [hasMounted, setHasMounted] = useState(false)
   const [isMobile, setIsMobile] = useState(false)
   const canConnect = isConnectable !== false
+  const locale = useLocale()
 
-  const { fullName, alias, birthDate, deathDate, edgesFrom, edgesTo } = data.node
+  const { fullName, alias, birthDate, deathDate, edgesFrom, edgesTo, links } = data.node
   const {
     isHighlighted,
     isExpanded = false,
     hasUnionChildren = false,
     hasUnionParents = false,
-    spouseName = null,
     isRootGeneration = false,
+    joinedLeft = false,
+    joinedRight = false,
   } = data
-
-  const profilePicture = getProfilePicture(data.node)
+  const isJoined = joinedLeft || joinedRight
+  // the left-most cell draws the outline and shadow for the whole card
+  const cardCells = joinedRight && !joinedLeft ? (data.groupIds?.length ?? 0) : 0
 
   /**
    * Trigger mount animation for connected handles
@@ -250,31 +242,34 @@ export function StyledNode({ data, isConnectable }: NodeProps<StyledNodeProps>):
       onMouseLeave={handleMouseLeave}
       variants={nodeContainerVariants}
       initial="idle"
-      whileHover="hover"
-      whileTap="tap"
+      whileHover={isJoined ? undefined : 'hover'}
+      whileTap={isJoined ? undefined : 'tap'}
       className={cn(
         'text-ocean-400 group relative flex h-20 w-52 cursor-pointer items-center justify-start rounded-lg',
-        'shadow-center-sm hover:bg-ocean-100 hover:text-pale-ocean bg-pale-ocean cursor-pointer p-2 outline-none select-none focus:outline-none',
+        // 1px overlap so no hairline shows between cells when zoomed
+        joinedLeft && '-ml-px w-[calc(13rem+1px)] rounded-l-none',
+        joinedRight && 'rounded-r-none',
+        !isJoined && 'shadow-center-sm',
+        'hover:bg-ocean-100 hover:text-pale-ocean bg-pale-ocean cursor-pointer p-2 outline-none select-none focus:outline-none',
         isExpanded && 'bg-ocean-100 text-pale-ocean rounded-b-none',
         isHighlighted && !isExpanded && 'bg-ocean-100 text-pale-ocean'
       )}
     >
-      <motion.div variants={pictureContentVariants} className="flex w-16 shrink-0 justify-center">
-        <Picture
-          fileKey={profilePicture?.fileKey}
-          classNameContainer={cn(
-            'relative h-12 w-12 cursor-pointer overflow-hidden rounded-lg group-hover:border-ocean-200',
-            (isExpanded || isHighlighted) && 'border-ocean-200'
-          )}
-          classNamePicture={cn(
-            'group-hover:bg-ocean-200 ',
-            (isExpanded || isHighlighted) && 'bg-ocean-200 text-ocean-50'
-          )}
-          sizes="48px"
-          quality={96}
+      {cardCells > 0 && (
+        <span
+          aria-hidden
+          className="shadow-center-sm outline-ocean-100/50 pointer-events-none absolute inset-y-0 left-0 rounded-lg outline-1"
+          style={{ width: cardCells * nodeWidth }}
         />
-      </motion.div>
-      <div className="flex min-w-0 flex-1 flex-col items-start px-2">
+      )}
+      <div
+        className={cn(
+          'flex min-w-0 flex-1 flex-col items-start px-3',
+          // room for the relation label between two cells
+          joinedLeft && 'pl-10',
+          joinedRight && 'pr-9'
+        )}
+      >
         <span
           className={cn(
             'relative z-10 line-clamp-2 w-full min-w-0 pr-1 text-start text-sm leading-tight',
@@ -283,14 +278,6 @@ export function StyledNode({ data, isConnectable }: NodeProps<StyledNodeProps>):
         >
           {fullName}
         </span>
-        {spouseName && (
-          <span
-            dir="auto"
-            className="relative z-10 mt-0.5 w-full min-w-0 truncate text-start text-xs leading-relaxed font-medium opacity-80"
-          >
-            {t_trees('node-married-to', { name: fullName, spouse: spouseName })}
-          </span>
-        )}
         {alias && (
           <span
             className={cn(
@@ -311,6 +298,26 @@ export function StyledNode({ data, isConnectable }: NodeProps<StyledNodeProps>):
             {dateRange}
           </span>
         )}
+        {!!links?.length && (
+          <a
+            href={`/trees/view/${links[0].treeSlug}?focus=${links[0].nodeId}`}
+            onClick={(e) => e.stopPropagation()}
+            className={cn(
+              'relative z-10 mt-0.5 flex w-full min-w-0 items-center gap-1 text-xs leading-[1.15] font-medium',
+              'opacity-70 group-hover:opacity-100 hover:underline [.tree-exporting_&]:hidden'
+            )}
+          >
+            <Link2 size={12} className="shrink-0" />
+            <span dir="auto" className="truncate">
+              {getTreeName({ name: links[0].treeName, nameUr: links[0].treeNameUr }, locale)}
+            </span>
+            {links.length > 1 && (
+              <span dir="ltr" className="shrink-0">
+                +{links.length - 1}
+              </span>
+            )}
+          </a>
+        )}
       </div>
       <Handle
         type="source"
@@ -320,7 +327,7 @@ export function StyledNode({ data, isConnectable }: NodeProps<StyledNodeProps>):
         className={cn(
           'absolute! h-px! w-px! border-0! opacity-0!',
           'right-0! translate-x-1/2!',
-          canConnect && (isExpanded || isHighlighted || isHovered)
+          canConnect && !joinedRight && (isExpanded || isHighlighted || isHovered)
             ? "pointer-events-auto before:absolute before:-inset-6 before:bg-transparent before:content-['']"
             : 'pointer-events-none'
         )}
@@ -333,7 +340,7 @@ export function StyledNode({ data, isConnectable }: NodeProps<StyledNodeProps>):
         className={cn(
           'absolute! h-px! w-px! border-0! opacity-0!',
           'left-0! -translate-x-1/2!',
-          canConnect && (isExpanded || isHighlighted || isHovered)
+          canConnect && !joinedLeft && (isExpanded || isHighlighted || isHovered)
             ? "pointer-events-auto before:absolute before:-inset-6 before:bg-transparent before:content-['']"
             : 'pointer-events-none'
         )}
@@ -369,7 +376,8 @@ export function StyledNode({ data, isConnectable }: NodeProps<StyledNodeProps>):
           variants={handleVariants.right}
           initial="hidden"
           animate={
-            (hasRightConnection && hasMounted) || isHovered || isExpanded || isMobile
+            !joinedRight &&
+            ((hasRightConnection && hasMounted) || isHovered || isExpanded || isMobile)
               ? 'visible'
               : 'hidden'
           }
@@ -381,7 +389,8 @@ export function StyledNode({ data, isConnectable }: NodeProps<StyledNodeProps>):
           variants={handleVariants.left}
           initial="hidden"
           animate={
-            (hasLeftConnection && hasMounted) || isHovered || isExpanded || isMobile
+            !joinedLeft &&
+            ((hasLeftConnection && hasMounted) || isHovered || isExpanded || isMobile)
               ? 'visible'
               : 'hidden'
           }

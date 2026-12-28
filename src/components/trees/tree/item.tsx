@@ -2,12 +2,12 @@
 
 import Link from 'next/link'
 import { ChevronRight } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { motion, Variants } from 'framer-motion'
 
 import { TreeSchema } from '@/server/schemas'
 
-import { cn } from '@/utils'
+import { cn, getTreeName } from '@/utils'
 
 import { Icon } from '../icon'
 
@@ -16,6 +16,7 @@ export type TreeFeedItem = TreeSchema & { memberCount?: number; pendingDeletion?
 export function ItemTree({ tree, index }: { tree: TreeFeedItem; index: number }) {
   const t_trees = useTranslations('trees')
   const t_enums = useTranslations('enums')
+  const locale = useLocale()
 
   const motions: Variants = {
     hidden: { opacity: 0, y: 8 },
@@ -36,7 +37,7 @@ export function ItemTree({ tree, index }: { tree: TreeFeedItem; index: number })
           <Icon type="human" size={18} className="stroke-ocean-300" />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-base font-extrabold">{tree.name}</div>
+          <div className="truncate text-base font-extrabold">{getTreeName(tree, locale)}</div>
           <div className="flex items-center gap-2 text-xs opacity-70">
             <span>{t_enums('human')}</span>
             {typeof tree.memberCount === 'number' && (

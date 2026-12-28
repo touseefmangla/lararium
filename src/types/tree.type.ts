@@ -8,10 +8,9 @@ export interface Tree {
   id: string
   slug: string
   name: string
+  nameUr?: string | null
   createdAt: Date
   updatedAt: Date
-
-  newsletter: boolean
 
   nodes?: TreeNode[]
   edges?: TreeEdge[]
@@ -46,6 +45,18 @@ export type TreeNodeGender = (typeof TreeNodeGender)[number]
 export const TreeEdgeType = ['PARENT', 'CHILD', 'SPOUSE', 'COUPLE'] as const
 export type TreeEdgeType = (typeof TreeEdgeType)[number]
 
+export interface LinkedNodeRef {
+  treeName: string
+  treeNameUr?: string | null
+  treeSlug: string
+  nodeId: string
+}
+
+export interface NodeLinkRef extends LinkedNodeRef {
+  /** Stored on this node; otherwise the other member links here */
+  own: boolean
+}
+
 export interface TreeNode {
   id: string
   treeId: string
@@ -63,6 +74,9 @@ export interface TreeNode {
   updatedAt: Date
 
   childOfUnionId?: string | null
+
+  linkedNodeId?: string | null
+  links?: NodeLinkRef[]
 
   taggedIn?: PictureTag[]
 
@@ -102,13 +116,3 @@ export interface TreeEdge {
   fromNode?: TreeNode
   toNode?: TreeNode
 }
-
-export interface TimelineEvent {
-  type: 'birth' | 'death' | 'marriage' | 'divorce'
-  date: Date
-  name: string
-  place?: string
-  picture?: string
-}
-
-export type TimelineNode = { type: 'event'; item: TimelineEvent } | { type: 'gap'; years: number }

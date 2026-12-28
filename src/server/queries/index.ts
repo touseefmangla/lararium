@@ -3,7 +3,59 @@ import { cache } from 'react'
 import { db } from '@/server/db'
 import { assertAuthenticated } from '@/server/utils/auth'
 
-import { PictureMetadata } from '@/types'
+import { NodeLinkRef, PictureMetadata } from '@/types'
+
+/**
+ * Resolve cross-tree links for the given nodes, in both directions: links stored
+ * on a node (`own`) and members of other trees that link to it, in two batched
+ * queries. Trees the user cannot access are never included.
+ */
+async function resolveNodeLinks(
+  userId: string,
+  nodes: { id: string; linkedNodeId?: string | null }[]
+): Promise<Map<string, NodeLinkRef[]>> {
+  const resolved = new Map<string, NodeLinkRef[]>()
+  if (nodes.length === 0) return resolved
+
+  const tree = { accesses: { some: { userId } } }
+  const select = {
+    id: true,
+    linkedNodeId: true,
+    tree: { select: { name: true, nameUr: true, slug: true } },
+  }
+  const linkedIds = Array.from(
+    new Set(nodes.map((n) => n.linkedNodeId).filter((id): id is string => !!id))
+  )
+  const [targets, referrers] = await Promise.all([
+    linkedIds.length
+      ? db.treeNode.findMany({ where: { id: { in: linkedIds }, tree }, select })
+      : [],
+    db.treeNode.findMany({ where: { linkedNodeId: { in: nodes.map((n) => n.id) }, tree }, select }),
+  ])
+
+  const add = (nodeId: string, other: (typeof referrers)[number], own: boolean) => {
+    const links = resolved.get(nodeId) ?? []
+    // Two members linking to each other is one link; own ones are added first
+    if (links.some((l) => l.nodeId === other.id)) return
+    links.push({
+      treeName: other.tree.name,
+      treeNameUr: other.tree.nameUr,
+      treeSlug: other.tree.slug,
+      nodeId: other.id,
+      own,
+    })
+    resolved.set(nodeId, links)
+  }
+
+  const byId = new Map(targets.map((t) => [t.id, t]))
+  for (const node of nodes) {
+    const target = node.linkedNodeId ? byId.get(node.linkedNodeId) : undefined
+    if (target) add(node.id, target, true)
+  }
+  for (const referrer of referrers) add(referrer.linkedNodeId!, referrer, false)
+
+  return resolved
+}
 
 /**
  * Get trees that a user has access to.
@@ -119,8 +171,11 @@ export const getTreeRoots = cache(async (slug: string) => {
       orderBy: [{ birthDate: 'asc' }, { createdAt: 'asc' }],
     })
 
+    const links = await resolveNodeLinks(userId, nodes)
+
     const typedNodes = nodes.map((node) => ({
       ...node,
+      links: links.get(node.id) ?? [],
       taggedIn: node.taggedIn.map((tag) => ({
         ...tag,
         picture: {
@@ -135,47 +190,6 @@ export const getTreeRoots = cache(async (slug: string) => {
     ])
 
     return { tree, nodes: typedNodes, edges, unions }
-  } catch (error) {
-    throw error
-  }
-})
-
-export const getTreeNote = cache(async (slug: string) => {
-  try {
-    const userId = await assertAuthenticated()
-
-    const tree = await db.tree.findFirst({
-      where: { slug, accesses: { some: { userId } } },
-      select: {
-        id: true,
-        slug: true,
-        name: true,
-        deletionRequest: { select: { id: true } },
-        accesses: { where: { userId }, select: { role: true } },
-        note: {
-          include: {
-            updatedBy: { select: { id: true, name: true, image: true } },
-          },
-        },
-      },
-    })
-
-    if (!tree) return { error: true as const, message: 'error-tree-not-found' as const }
-
-    const role = tree.accesses[0]?.role
-    const canEdit = (role === 'EDITOR' || role === 'ADMIN') && !tree.deletionRequest
-
-    return {
-      error: false as const,
-      currentUserId: userId,
-      canEdit,
-      tree: { id: tree.id, slug: tree.slug, name: tree.name },
-      note: {
-        content: tree.note?.content ?? '',
-        updatedAt: tree.note?.updatedAt ?? null,
-        updatedBy: tree.note?.updatedBy ?? null,
-      },
-    }
   } catch (error) {
     throw error
   }

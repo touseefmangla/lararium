@@ -40,9 +40,6 @@ export const env = createEnv({
     AMAZON_CLOUDFRONT_KEY_PAIR_ID: z.string().optional(),
     AMAZON_CLOUDFRONT_PRIVATE_KEY_SECRET_NAME: z.string().optional(),
     AMAZON_SES_FROM_EMAIL: z.string().email().optional(),
-
-    /// Cron
-    CRON_SECRET: z.string().min(32).optional(),
   },
   client: {
     NEXT_PUBLIC_IMAGES_ENABLED: booleanString,
@@ -84,9 +81,6 @@ export const env = createEnv({
     AMAZON_CLOUDFRONT_PRIVATE_KEY_SECRET_NAME:
       process.env.AMAZON_CLOUDFRONT_PRIVATE_KEY_SECRET_NAME,
     AMAZON_SES_FROM_EMAIL: process.env.AMAZON_SES_FROM_EMAIL,
-
-    /// Cron
-    CRON_SECRET: process.env.CRON_SECRET,
 
     /// Public
     NEXT_PUBLIC_IMAGES_ENABLED: process.env.NEXT_PUBLIC_IMAGES_ENABLED,

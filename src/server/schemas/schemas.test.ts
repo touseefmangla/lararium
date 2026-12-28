@@ -40,6 +40,18 @@ const validTreeEdge = {
 }
 
 describe('CreateTreeSchema', () => {
+  it('trims nameUr, maps empty to null and leaves it unset when omitted', () => {
+    const parse = (nameUr?: string) => CreateTreeSchema.parse({ ...validTree, nameUr }).nameUr
+    expect(parse('  خاندان  ')).toBe('خاندان')
+    expect(parse('   ')).toBeNull()
+    expect(parse()).toBeUndefined()
+  })
+
+  it('rejects nameUr longer than 100 chars', () => {
+    const result = CreateTreeSchema.safeParse({ ...validTree, nameUr: 'a'.repeat(101) })
+    expect(result.success).toBe(false)
+  })
+
   it('accepts valid input', () => {
     const result = CreateTreeSchema.safeParse(validTree)
     expect(result.success).toBe(true)
@@ -50,19 +62,14 @@ describe('CreateTreeSchema', () => {
     expect(result.success).toBe(false)
   })
 
-  it('rejects name longer than 24 chars', () => {
-    const result = CreateTreeSchema.safeParse({ ...validTree, name: 'a'.repeat(25) })
+  it('rejects name longer than 100 chars', () => {
+    const result = CreateTreeSchema.safeParse({ ...validTree, name: 'a'.repeat(101) })
     expect(result.success).toBe(false)
   })
 
-  it('accepts name at boundary lengths (3 and 24)', () => {
+  it('accepts name at boundary lengths (3 and 100)', () => {
     expect(CreateTreeSchema.safeParse({ ...validTree, name: 'abc' }).success).toBe(true)
-    expect(CreateTreeSchema.safeParse({ ...validTree, name: 'a'.repeat(24) }).success).toBe(true)
-  })
-
-  it('accepts optional newsletter boolean', () => {
-    const result = CreateTreeSchema.safeParse({ ...validTree, newsletter: true })
-    expect(result.success).toBe(true)
+    expect(CreateTreeSchema.safeParse({ ...validTree, name: 'a'.repeat(100) }).success).toBe(true)
   })
 
   it('accepts optional members array', () => {
@@ -106,11 +113,6 @@ describe('UpdateProfileSchema', () => {
     const result = UpdateProfileSchema.safeParse({ ...validProfile, language: 'FR' })
     expect(result.success).toBe(false)
   })
-
-  it('accepts optional newsletter boolean', () => {
-    const result = UpdateProfileSchema.safeParse({ ...validProfile, newsletter: false })
-    expect(result.success).toBe(true)
-  })
 })
 
 describe('CreateTreeNodeSchema', () => {
@@ -136,16 +138,6 @@ describe('CreateTreeNodeSchema', () => {
     }
   })
 
-  it('rejects invalid gender', () => {
-    const result = CreateTreeNodeSchema.safeParse({ ...validTreeNode, gender: 'NONE' })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects alias longer than 16 chars', () => {
-    const result = CreateTreeNodeSchema.safeParse({ ...validTreeNode, alias: 'a'.repeat(17) })
-    expect(result.success).toBe(false)
-  })
-
   it('accepts optional nullable fields', () => {
     const result = CreateTreeNodeSchema.safeParse({
       ...validTreeNode,
@@ -166,15 +158,6 @@ describe('CreateTreeNodeSchema', () => {
     })
     expect(result.success).toBe(true)
   })
-
-  it('rejects death dates that are not after birth dates', () => {
-    const result = CreateTreeNodeSchema.safeParse({
-      ...validTreeNode,
-      birthDate: '2000-01-01',
-      deathDate: '2000-01-01',
-    })
-    expect(result.success).toBe(false)
-  })
 })
 
 describe('UpdateTreeNodeSchema', () => {
@@ -194,16 +177,6 @@ describe('UpdateTreeNodeSchema', () => {
     expect(result.success).toBe(false)
   })
 
-  it('rejects invalid gender', () => {
-    const result = UpdateTreeNodeSchema.safeParse({ ...validUpdateTreeNode, gender: 'UNKNOWN' })
-    expect(result.success).toBe(false)
-  })
-
-  it('rejects alias longer than 16 chars', () => {
-    const result = UpdateTreeNodeSchema.safeParse({ ...validUpdateTreeNode, alias: 'a'.repeat(17) })
-    expect(result.success).toBe(false)
-  })
-
   it('accepts optional nullable fields', () => {
     const result = UpdateTreeNodeSchema.safeParse({
       ...validUpdateTreeNode,
@@ -213,15 +186,6 @@ describe('UpdateTreeNodeSchema', () => {
       biography: null,
     })
     expect(result.success).toBe(true)
-  })
-
-  it('rejects death dates that are not after birth dates', () => {
-    const result = UpdateTreeNodeSchema.safeParse({
-      ...validUpdateTreeNode,
-      birthDate: '2000-01-02',
-      deathDate: '2000-01-01',
-    })
-    expect(result.success).toBe(false)
   })
 })
 

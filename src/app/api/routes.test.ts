@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
-import { NextRequest } from 'next/server'
 
 vi.mock('@/server/db', () => ({
   db: { $runCommandRaw: vi.fn() },
@@ -11,7 +10,6 @@ vi.mock('@/auth', () => ({
 
 vi.mock('@/env.mjs', () => ({
   env: {
-    CRON_SECRET: 'test-secret-32-chars-minimum-len',
     NODE_ENV: 'test',
     COOKIES_DOMAIN: '.example.com',
     EMAILS_ENABLED: true,
@@ -29,14 +27,9 @@ vi.mock('@sentry/nextjs', () => ({
   captureException: vi.fn(),
 }))
 
-vi.mock('@/server/actions/newsletter', () => ({
-  sendWeeklyNewsletters: vi.fn(),
-}))
-
 import { GET as healthGET } from './health/route'
 import { POST as logoutPOST } from './logout/route'
 import { POST as cookiesRefreshPOST } from './cookies/refresh/route'
-import { POST as cronNewsletterPOST } from './cron/weekly-newsletter/route'
 import { GET as proxyGET } from './proxy/route'
 
 import { db } from '@/server/db'
@@ -44,14 +37,11 @@ import { auth } from '@/auth'
 import { env } from '@/env.mjs'
 import { setCloudFrontCookies } from '@/lib/cloudfront'
 import * as Sentry from '@sentry/nextjs'
-import { sendWeeklyNewsletters } from '@/server/actions/newsletter'
 
 const mockAuth = auth as Mock
 const mockDbPing = db.$runCommandRaw as Mock
 const mockSetCFCookies = setCloudFrontCookies as Mock
-const mockSendNewsletters = sendWeeklyNewsletters as Mock
 const mockEnv = env as {
-  CRON_SECRET?: string
   EMAILS_ENABLED: boolean
   IMAGES_ENABLED: boolean
   NEXT_PUBLIC_CLOUDFRONT_ASSETS_DOMAIN: string
@@ -64,7 +54,6 @@ function authenticatedSession() {
 describe('API Routes', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockEnv.CRON_SECRET = 'test-secret-32-chars-minimum-len'
     mockEnv.EMAILS_ENABLED = true
     mockEnv.IMAGES_ENABLED = true
     mockEnv.NEXT_PUBLIC_CLOUDFRONT_ASSETS_DOMAIN = 'https://assets.example.com'
@@ -188,90 +177,6 @@ describe('API Routes', () => {
       expect(Sentry.captureException).toHaveBeenCalledWith(
         expect.any(Error),
         expect.objectContaining({ tags: { action: 'refreshCookies' } })
-      )
-    })
-  })
-
-  describe('POST /api/cron/weekly-newsletter', () => {
-    function cronRequest(secret?: string) {
-      const headers: Record<string, string> = {}
-      if (secret) headers['x-cron-secret'] = secret
-      return new NextRequest('http://localhost/api/cron/weekly-newsletter', {
-        method: 'POST',
-        headers,
-      })
-    }
-
-    it('returns 401 when secret is missing', async () => {
-      const res = await cronNewsletterPOST(cronRequest())
-      const body = await res.json()
-
-      expect(res.status).toBe(401)
-      expect(body.error).toBe('Unauthorized')
-    })
-
-    it('returns 404 when cron secret is not configured', async () => {
-      mockEnv.CRON_SECRET = undefined
-
-      const res = await cronNewsletterPOST(cronRequest('test-secret-32-chars-minimum-len'))
-      const body = await res.json()
-
-      expect(res.status).toBe(404)
-      expect(body.error).toBe('Cron disabled')
-      expect(mockSendNewsletters).not.toHaveBeenCalled()
-    })
-
-    it('returns 404 when emails are disabled', async () => {
-      mockEnv.EMAILS_ENABLED = false
-
-      const res = await cronNewsletterPOST(cronRequest('test-secret-32-chars-minimum-len'))
-      const body = await res.json()
-
-      expect(res.status).toBe(404)
-      expect(body.error).toBe('Cron disabled')
-      expect(mockSendNewsletters).not.toHaveBeenCalled()
-    })
-
-    it('returns 401 when secret is wrong', async () => {
-      const res = await cronNewsletterPOST(cronRequest('wrong-secret'))
-      const body = await res.json()
-
-      expect(res.status).toBe(401)
-      expect(body.error).toBe('Unauthorized')
-    })
-
-    it('returns 200 with newsletter results on valid secret', async () => {
-      mockSendNewsletters.mockResolvedValue({
-        success: true,
-        emailsSent: 5,
-        errors: 0,
-      })
-
-      const res = await cronNewsletterPOST(
-        cronRequest('test-secret-32-chars-minimum-len')
-      )
-      const body = await res.json()
-
-      expect(res.status).toBe(200)
-      expect(body.success).toBe(true)
-      expect(body.emailsSent).toBe(5)
-      expect(body.errors).toBe(0)
-    })
-
-    it('returns 500 on error and calls Sentry', async () => {
-      mockSendNewsletters.mockRejectedValue(new Error('smtp down'))
-
-      const res = await cronNewsletterPOST(
-        cronRequest('test-secret-32-chars-minimum-len')
-      )
-      const body = await res.json()
-
-      expect(res.status).toBe(500)
-      expect(body.success).toBe(false)
-      expect(body.error).toBe('Failed to send newsletters')
-      expect(Sentry.captureException).toHaveBeenCalledWith(
-        expect.any(Error),
-        expect.objectContaining({ tags: { action: 'weeklyNewsletterCron' } })
       )
     })
   })

@@ -5,7 +5,6 @@ import { type DefaultSession } from 'next-auth'
 export type ExtendedUser = DefaultSession['user'] & {
   role: UserRole
   isOAuth: boolean
-  newsletter: boolean
   language: Language
 }
 

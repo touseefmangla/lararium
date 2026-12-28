@@ -26,9 +26,9 @@ export const updateProfile = async (
 ): Promise<ProfileResult> => {
   try {
     const userId = await assertAuthenticated()
-    const { name, email, newsletter, language } = UpdateProfileSchema.parse(values)
+    const { name, email, language } = UpdateProfileSchema.parse(values)
 
-    await db.user.update({ where: { id: userId }, data: { name, email, newsletter, language } })
+    await db.user.update({ where: { id: userId }, data: { name, email, language } })
 
     revalidatePath('/')
     revalidatePath('/profile')

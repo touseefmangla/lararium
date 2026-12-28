@@ -60,7 +60,6 @@ export const {
         session.user.name = token.name
         session.user.email = token.email!
         session.user.isOAuth = token.isOAuth as boolean
-        session.user.newsletter = token.newsletter as boolean
         session.user.language = token.language as Language
       }
 
@@ -76,7 +75,6 @@ export const {
       token.isOAuth = !!existingAccount
       token.name = existingUser.name
       token.email = existingUser.email
-      token.newsletter = existingUser.newsletter
       token.language = existingUser.language
 
       return token

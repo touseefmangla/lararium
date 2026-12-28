@@ -4,12 +4,6 @@ import { Unlink2 } from 'lucide-react'
 import { useEdgeMenu } from './edge-menu-context'
 import { cn } from '@/utils'
 
-function hashStr(s: string): number {
-  let h = 0
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0
-  return Math.abs(h)
-}
-
 export function CoupleBusEdge(props: EdgeProps) {
   const {
     id,
@@ -22,20 +16,16 @@ export function CoupleBusEdge(props: EdgeProps) {
     style,
     markerEnd,
     markerStart,
+    data,
   } = props
   const openEdgeMenu = useEdgeMenu()
-
-  const parts = id.split(':')
-  const unionId = parts[1] ?? id
-  const isChildLeg = parts[2] === 'c'
 
   const isStraight = Math.abs(sourceX - targetX) < 1
   let path: string
   if (isStraight) {
     path = `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`
   } else {
-    const offset = 24 + (hashStr(unionId) % 3) * 12
-    const centerY = sourceY + offset
+    const centerY = sourceY + (data?.busOffset ?? 28)
     ;[path] = getSmoothStepPath({
       sourceX,
       sourceY,
@@ -54,7 +44,7 @@ export function CoupleBusEdge(props: EdgeProps) {
   return (
     <>
       <BaseEdge path={path} style={style} markerEnd={markerEnd} markerStart={markerStart} />
-      {isChildLeg && openEdgeMenu && (
+      {openEdgeMenu && (
         <EdgeLabelRenderer>
           <div
             className="absolute"

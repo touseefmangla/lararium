@@ -26,8 +26,6 @@ trees in a collaborative and intuitive way.
   highlights
 - **Activity timeline**: chronological feed of all tree changes (members added,
   relationships created, photos uploaded)
-- **Weekly newsletter**: automated emails with upcoming milestones and recent
-  tree activity via AWS SES
 - **i18n**: English and Urdu, including right-to-left (RTL) layout
 - **Auth**: Google OAuth via Auth.js
 

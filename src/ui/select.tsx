@@ -4,6 +4,8 @@ import { Check, ChevronDown, ChevronUp, Search } from 'lucide-react'
 
 import { cn } from '@/utils'
 
+import { useTextDirection } from './input'
+
 const Select = SelectPrimitive.Root
 
 const SelectGroup = SelectPrimitive.Group
@@ -172,6 +174,11 @@ const SearchableSelect = React.forwardRef<
   ) => {
     const [open, setOpen] = React.useState(false)
     const [search, setSearch] = React.useState('')
+    const {
+      rtl: _rtl,
+      className: searchDirectionClassName,
+      ...searchDirection
+    } = useTextDirection()
 
     const filteredOptions = React.useMemo(() => {
       if (!search) return options
@@ -197,9 +204,13 @@ const SearchableSelect = React.forwardRef<
         </SelectTrigger>
         <SelectContent>
           <div className="flex items-center border-b px-3">
-            <Search className="mr-2 h-4 w-4 shrink-0 opacity-50" />
+            <Search className="me-2 h-4 w-4 shrink-0 opacity-50" />
             <input
-              className="placeholder:text-ocean-200 flex h-10 w-full rounded-md bg-transparent py-3 text-sm outline-none disabled:cursor-not-allowed disabled:opacity-50"
+              {...searchDirection}
+              className={cn(
+                'placeholder:text-ocean-200 flex h-10 w-full rounded-md bg-transparent py-3 text-sm outline-none disabled:cursor-not-allowed disabled:opacity-50',
+                searchDirectionClassName
+              )}
               placeholder={searchPlaceholder}
               value={search}
               onChange={(e) => setSearch(e.target.value)}

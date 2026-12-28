@@ -8,7 +8,7 @@ vi.mock('@/server/db', () => ({
   },
 }))
 
-import { checkTreeAccess, assertRole } from './access'
+import { checkTreeAccess, assertRole, assertTreeWritable } from './access'
 import { db } from '@/server/db'
 
 const mockedFindFirst = vi.mocked(db.treeAccess.findFirst)
@@ -75,5 +75,14 @@ describe('assertRole', () => {
   it('throws "error-no-permission" with custom roles when no access', async () => {
     mockedFindFirst.mockResolvedValue(null)
     await expect(assertRole('tree-1', 'user-1', ['ADMIN'])).rejects.toThrow('error-no-permission')
+  })
+})
+
+describe('non-string treeId', () => {
+  it.each([{}, { not: 'x' }, '', undefined])('is rejected before any query: %j', async (treeId) => {
+    vi.clearAllMocks()
+    await expect(assertRole(treeId as any, 'user-1')).rejects.toThrow('error-no-permission')
+    await expect(assertTreeWritable(treeId as any)).rejects.toThrow('error-no-permission')
+    expect(mockedFindFirst).not.toHaveBeenCalled()
   })
 })

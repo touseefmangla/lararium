@@ -5,6 +5,7 @@ export interface Milestone {
   id: string
   name: string
   treeName: string
+  treeNameUr?: string | null
   treeSlug: string
   date: string
   age?: number
@@ -25,6 +26,7 @@ export interface Highlight {
   id: string
   name: string
   treeName: string
+  treeNameUr?: string | null
   treeSlug: string
   gender?: TreeNodeGender
   addedAt?: string
@@ -63,40 +65,14 @@ export interface MemberSummary {
   gender?: TreeNodeGender
 }
 
-export interface TreeInfoUpcomingBirthday {
-  id: string
-  name: string
-  date: Date
-  age: number
-  daysUntil: number
-  picture?: string | null
-}
-
-export interface TreeInfoUpcomingAnniversary {
-  id: string
-  name: string
-  type: 'birth' | 'death'
-  date: Date
-  yearsAgo: number
-  picture?: string | null
-}
-
-export interface TreeInfoMemory {
-  id: string
-  name: string
-  date: Date
-  yearsAgo: number
-  picture?: string | null
-}
-
 export interface TreeInfo {
   tree: {
     id: string
     slug: string
     name: string
+    nameUr?: string | null
     createdAt: Date
     updatedAt: Date
-    newsletter: boolean
     ageInDays: number
     lastActivityAt: Date | null
     deletionRequest: TreeDeletionRequest | null
@@ -111,12 +87,6 @@ export interface TreeInfo {
     genderBreakdown: Record<TreeNodeGender, number>
     livingCount: number
     deceasedCount: number
-    withBirthDate: number
-    withDeathDate: number
-    withBiography: number
-    withProfilePicture: number
-    withBirthPlace: number
-    withGender: number
     avgAgeLiving: number | null
     avgAgeAtDeath: number | null
   }
@@ -134,31 +104,6 @@ export interface TreeInfo {
     avgChildrenPerParent: number | null
     largestFamily: (MemberSummary & { childrenCount: number }) | null
     topFamilies: Array<MemberSummary & { childrenCount: number }>
-  }
-  lifeStats: {
-    longestLived: (MemberSummary & { ageAtDeath: number }) | null
-    topLongestLived: Array<MemberSummary & { ageAtDeath: number }>
-    ageAtDeathBuckets: Array<{ label: string; count: number }>
-    birthDecadeBuckets: Array<{ decade: string; count: number }>
-  }
-  places: {
-    topBirthPlaces: Array<{ place: string; count: number }>
-    topDeathPlaces: Array<{ place: string; count: number }>
-    uniqueBirthPlaces: number
-    uniqueDeathPlaces: number
-  }
-  pictures: {
-    total: number
-    withDate: number
-    withGps: number
-    earliestDate: Date | null
-    mostPhotographed: Array<MemberSummary & { photoCount: number }>
-    untaggedPeople: number
-  }
-  upcomingEvents: {
-    birthdays: TreeInfoUpcomingBirthday[]
-    anniversaries: TreeInfoUpcomingAnniversary[]
-    memoriesThisWeek: TreeInfoMemory[]
   }
   collaborators: {
     byRole: Record<TreeAccessRole, number>
