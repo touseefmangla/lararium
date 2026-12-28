@@ -1,26 +1,14 @@
 'use client'
 
 import { JSX } from 'react'
-import { Position, Handle, NodeProps } from 'reactflow'
-
-import { TreeNode } from '@/types'
-
-import { cn } from '@/utils'
-
-interface StyledNodeProps {
-  node: TreeNode
-  onClick?: (label: string) => void
-  hasChildren?: boolean
-}
+import { Position, Handle } from 'reactflow'
 
 /**
- * Couple spacer node where spouse legs and child edges converge.
- * Childless unions render fully invisible.
+ * Invisible couple point on a card's bottom edge, where child lines start.
  */
-export function VoidNode({ data }: NodeProps<StyledNodeProps>): JSX.Element {
-  const hasChildren = !!data?.hasChildren
+export function VoidNode(): JSX.Element {
   return (
-    <div className={cn('h-2 w-1', hasChildren && 'bg-ocean-100')}>
+    <div className="h-0.5 w-0.5">
       <Handle
         type="target"
         id="top"

@@ -67,10 +67,9 @@ model Tree {
 
   slug      String
   name      String
+  nameUr    String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
-  newsletter Boolean @default(true)
 
   shareToken          String?
   shareTokenExpiresAt DateTime?
@@ -104,6 +103,10 @@ model TreeNode {
   biography  String?
   alias      String?
 
+  // Plain reference to a member of another tree (no relation, so deleting
+  // the other tree never cascades here)
+  linkedNodeId String? @db.ObjectId
+
   childOfUnion   Union?  @relation("ChildOfUnion", fields: [childOfUnionId], references: [id], onDelete: SetNull)
   childOfUnionId String? @db.ObjectId
 
@@ -118,6 +121,7 @@ model TreeNode {
   updatedAt DateTime @updatedAt
 
   @@index([childOfUnionId])
+  @@index([linkedNodeId])
 }
 
 model Union {
@@ -219,7 +223,6 @@ model User {
   email         String    @unique
   emailVerified DateTime?
   password      String?
-  newsletter    Boolean   @default(true)
   language      Language  @default(EN)
 
   accounts Account[]

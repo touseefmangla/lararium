@@ -10,7 +10,7 @@ export function EdgeMenuProvider({
   value,
   children,
 }: {
-  value: OpenEdgeMenu
+  value: OpenEdgeMenu | null
   children: ReactNode
 }) {
   return <EdgeMenuContext.Provider value={value}>{children}</EdgeMenuContext.Provider>

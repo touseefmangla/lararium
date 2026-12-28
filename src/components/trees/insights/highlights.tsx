@@ -1,10 +1,10 @@
-import { getTranslations } from 'next-intl/server'
+import { getLocale, getTranslations } from 'next-intl/server'
 
 import { getHighlights } from '@/server/actions'
 
 import { HighlightCard } from '@/types'
 
-import { cn } from '@/utils'
+import { cn, getTreeName } from '@/utils'
 
 import { HighlightItem } from './card'
 
@@ -28,6 +28,7 @@ function formatRelativeTime(
 export async function Highlights() {
   const { oldest, youngest, largest, mostPhotos, mostMembers } = await getHighlights()
   const t_insights = await getTranslations('insights')
+  const locale = await getLocale()
 
   const cards: HighlightCard[] = [
     oldest && {
@@ -37,7 +38,7 @@ export async function Highlights() {
         year: oldest.birthYear ?? 'N/A',
         gender: oldest.gender ?? 'N/A',
       }),
-      treeName: oldest.treeName,
+      treeName: getTreeName({ name: oldest.treeName, nameUr: oldest.treeNameUr }, locale),
       treeSlug: oldest.treeSlug,
       picture: oldest.picture,
     },
@@ -49,7 +50,7 @@ export async function Highlights() {
           year: youngest.birthYear ?? 'N/A',
           gender: youngest.gender ?? 'N/A',
         }),
-        treeName: youngest.treeName,
+        treeName: getTreeName({ name: youngest.treeName, nameUr: youngest.treeNameUr }, locale),
         treeSlug: youngest.treeSlug,
         picture: youngest.picture,
       },
@@ -59,7 +60,7 @@ export async function Highlights() {
       subtitle: t_insights('most-children-subtitle', {
         count: largest.childrenCount ?? 0,
       }),
-      treeName: largest.treeName,
+      treeName: getTreeName({ name: largest.treeName, nameUr: largest.treeNameUr }, locale),
       treeSlug: largest.treeSlug,
       picture: largest.picture,
     },
@@ -69,17 +70,17 @@ export async function Highlights() {
       subtitle: t_insights('most-pictures-subtitle', {
         count: mostPhotos.photoCount ?? 0,
       }),
-      treeName: mostPhotos.treeName,
+      treeName: getTreeName({ name: mostPhotos.treeName, nameUr: mostPhotos.treeNameUr }, locale),
       treeSlug: mostPhotos.treeSlug,
       picture: mostPhotos.picture,
     },
     mostMembers && {
       title: t_insights('most-members-title'),
-      value: mostMembers.name,
+      value: getTreeName({ name: mostMembers.treeName, nameUr: mostMembers.treeNameUr }, locale),
       subtitle: t_insights('most-members-subtitle', {
         count: mostMembers.memberCount ?? 0,
       }),
-      treeName: mostMembers.treeName,
+      treeName: getTreeName({ name: mostMembers.treeName, nameUr: mostMembers.treeNameUr }, locale),
       treeSlug: mostMembers.treeSlug,
       picture: mostMembers.picture,
     },

@@ -14,9 +14,6 @@ import {
   Tree,
   TreeInfo,
   TreeInfoResult,
-  TreeInfoUpcomingBirthday,
-  TreeInfoUpcomingAnniversary,
-  TreeInfoMemory,
   MemberSummary,
   ActivityAction,
   TreeAccessRole,
@@ -86,6 +83,7 @@ export async function getMilestones(): Promise<MilestonesResponse> {
           id: node.id,
           name: node.fullName,
           treeName: tree.name,
+          treeNameUr: tree.nameUr,
           treeSlug: tree.slug,
           date: birthDate.toISOString().split('T')[0],
           age: nextBirthday.getFullYear() - birthDate.getFullYear(),
@@ -102,6 +100,7 @@ export async function getMilestones(): Promise<MilestonesResponse> {
           id: node.id,
           name: node.fullName,
           treeName: tree.name,
+          treeNameUr: tree.nameUr,
           treeSlug: tree.slug,
           date: date.toISOString().split('T')[0],
           yearsAgo: today.getFullYear() - date.getFullYear(),
@@ -128,6 +127,7 @@ export async function getMilestones(): Promise<MilestonesResponse> {
             id: pic.fileKey,
             name: allNames && allNames.length > 0 ? allNames.join(', ') : node.fullName,
             treeName: tree.name,
+            treeNameUr: tree.nameUr,
             treeSlug: tree.slug,
             picture: pic.fileKey,
             yearsAgo: today.getFullYear() - taken.getFullYear(),
@@ -208,6 +208,7 @@ export async function getHighlights(): Promise<HighlightsResponse> {
           name: oldest.fullName,
           gender: oldest.gender,
           treeName: t.name,
+          treeNameUr: t.nameUr,
           treeSlug: t.slug,
           picture: picture?.fileKey,
           birthDate: oldest.birthDate!.toISOString(),
@@ -229,6 +230,7 @@ export async function getHighlights(): Promise<HighlightsResponse> {
           id: youngest.id,
           name: youngest.fullName,
           treeName: t.name,
+          treeNameUr: t.nameUr,
           treeSlug: t.slug,
           picture: picture?.fileKey,
           birthDate: youngest.birthDate!.toISOString(),
@@ -241,6 +243,7 @@ export async function getHighlights(): Promise<HighlightsResponse> {
           n,
           photoCount: n.taggedIn.length,
           treeName: t.name,
+          treeNameUr: t.nameUr,
           treeSlug: t.slug,
           picture: n.taggedIn.find((tag) => tag.isProfile)?.picture?.fileKey,
         }))
@@ -252,6 +255,7 @@ export async function getHighlights(): Promise<HighlightsResponse> {
           id: mostPictures.n.id,
           name: mostPictures.n.fullName,
           treeName: t.name,
+          treeNameUr: t.nameUr,
           treeSlug: t.slug,
           photoCount: mostPictures.photoCount,
           picture: mostPictures?.picture,
@@ -262,6 +266,7 @@ export async function getHighlights(): Promise<HighlightsResponse> {
           n,
           childrenCount: n.edgesFrom.filter((e) => e.type === 'PARENT').length,
           treeName: t.name,
+          treeNameUr: t.nameUr,
           treeSlug: t.slug,
           picture: n.taggedIn.find((tag) => tag.isProfile)?.picture?.fileKey,
         }))
@@ -275,6 +280,7 @@ export async function getHighlights(): Promise<HighlightsResponse> {
           id: largestBranch.n.id,
           name: largestBranch.n.fullName,
           treeName: t.name,
+          treeNameUr: t.nameUr,
           treeSlug: t.slug,
           childrenCount: largestBranch.childrenCount,
           picture: largestBranch?.picture,
@@ -292,6 +298,7 @@ export async function getHighlights(): Promise<HighlightsResponse> {
           id: largestTree.id,
           name: largestTree.name,
           treeName: largestTree.name,
+          treeNameUr: largestTree.nameUr,
           treeSlug: largestTree.slug,
           memberCount: largestTree.nodes.length,
           picture: picture?.fileKey,
@@ -311,16 +318,6 @@ export async function getHighlights(): Promise<HighlightsResponse> {
     return { oldest: null, youngest: null, largest: null, mostPhotos: null, mostMembers: null }
   }
 }
-
-const AGE_BUCKETS: Array<{ label: string; min: number; max: number }> = [
-  { label: '0-10', min: 0, max: 10 },
-  { label: '11-20', min: 11, max: 20 },
-  { label: '21-40', min: 21, max: 40 },
-  { label: '41-60', min: 41, max: 60 },
-  { label: '61-80', min: 61, max: 80 },
-  { label: '81-100', min: 81, max: 100 },
-  { label: '100+', min: 101, max: Infinity },
-]
 
 const ALL_ACTIONS: ActivityAction[] = [
   'NODE_CREATED',
@@ -369,17 +366,6 @@ function computeGenerationDepth(nodeIds: string[], parentsOf: Map<string, string
   return max
 }
 
-function bucketAge(age: number): string {
-  for (const b of AGE_BUCKETS) {
-    if (age >= b.min && age <= b.max) return b.label
-  }
-  return '100+'
-}
-
-function normalizePlace(s: string): string {
-  return s.trim().toLowerCase()
-}
-
 /**
  * Get a comprehensive information snapshot for a single tree.
  */
@@ -397,10 +383,7 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
             alias: true,
             gender: true,
             birthDate: true,
-            birthPlace: true,
             deathDate: true,
-            deathPlace: true,
-            biography: true,
             createdAt: true,
             taggedIn: {
               select: {
@@ -437,14 +420,7 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
 
     const pictures = await db.picture.findMany({
       where: { treeId: tree.id },
-      select: {
-        id: true,
-        fileKey: true,
-        date: true,
-        metadata: true,
-        createdAt: true,
-        tags: { select: { nodeId: true } },
-      },
+      select: { tags: { select: { nodeId: true } } },
     })
 
     const [activityCount, recentLogsRaw, actionCounts, contributorCounts] = await Promise.all([
@@ -483,11 +459,6 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
           })
         : []
 
-    const getProfilePic = (nodeId: string): string | null => {
-      const n = nodes.find((x) => x.id === nodeId)
-      return n?.taggedIn?.find((t) => t.isProfile)?.picture?.fileKey ?? null
-    }
-
     const toSummary = (n: (typeof nodes)[number]): MemberSummary => ({
       id: n.id,
       name: n.fullName,
@@ -511,12 +482,6 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
     }
     let livingCount = 0
     let deceasedCount = 0
-    let withBirthDate = 0
-    let withDeathDate = 0
-    let withBiography = 0
-    let withProfilePicture = 0
-    let withBirthPlace = 0
-    let withGender = 0
     let sumAgeLiving = 0
     let countAgeLiving = 0
     let sumAgeAtDeath = 0
@@ -530,27 +495,16 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
     let youngestMember: MemberSummary | null = null
     let oldestBirthYear: number | null = null
     let youngestBirthYear: number | null = null
-    let longestLived: (MemberSummary & { ageAtDeath: number }) | null = null
-    const deceasedByAge: Array<MemberSummary & { ageAtDeath: number }> = []
-
-    const ageAtDeathCounts = new Map<string, number>()
-    const birthDecadeCounts = new Map<string, number>()
-    const birthPlaceMap = new Map<string, { display: string; count: number }>()
-    const deathPlaceMap = new Map<string, { display: string; count: number }>()
-
     for (const n of nodes) {
       genderBreakdown[n.gender as TreeNodeGender]++
-      if (n.gender !== 'UNSPECIFIED') withGender++
 
       if (n.deathDate) {
         deceasedCount++
-        withDeathDate++
       } else {
         livingCount++
       }
 
       if (n.birthDate) {
-        withBirthDate++
         const birthYear = n.birthDate.getFullYear()
         if (oldestBirthYear === null || birthYear < oldestBirthYear) {
           oldestBirthYear = birthYear
@@ -560,9 +514,6 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
           youngestBirthYear = birthYear
           youngestMember = toSummary(n)
         }
-
-        const decade = `${Math.floor(birthYear / 10) * 10}s`
-        birthDecadeCounts.set(decade, (birthDecadeCounts.get(decade) ?? 0) + 1)
 
         if (!n.deathDate) {
           const ageYears = (nowTs - n.birthDate.getTime()) / YEAR_MS
@@ -575,33 +526,8 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
           if (ageAtDeathYears >= 0 && ageAtDeathYears < 130) {
             sumAgeAtDeath += ageAtDeathYears
             countAgeAtDeath++
-            const floored = Math.floor(ageAtDeathYears)
-            const bucket = bucketAge(floored)
-            ageAtDeathCounts.set(bucket, (ageAtDeathCounts.get(bucket) ?? 0) + 1)
-            const entry = { ...toSummary(n), ageAtDeath: floored }
-            deceasedByAge.push(entry)
-            if (!longestLived || floored > longestLived.ageAtDeath) {
-              longestLived = entry
-            }
           }
         }
-      }
-
-      if (n.biography && n.biography.trim().length > 0) withBiography++
-      if (n.birthPlace && n.birthPlace.trim().length > 0) withBirthPlace++
-      if (n.taggedIn?.some((t) => t.isProfile)) withProfilePicture++
-
-      if (n.birthPlace && n.birthPlace.trim().length > 0) {
-        const key = normalizePlace(n.birthPlace)
-        const prev = birthPlaceMap.get(key)
-        if (prev) prev.count++
-        else birthPlaceMap.set(key, { display: n.birthPlace.trim(), count: 1 })
-      }
-      if (n.deathPlace && n.deathPlace.trim().length > 0) {
-        const key = normalizePlace(n.deathPlace)
-        const prev = deathPlaceMap.get(key)
-        if (prev) prev.count++
-        else deathPlaceMap.set(key, { display: n.deathPlace.trim(), count: 1 })
       }
     }
 
@@ -654,22 +580,10 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
     )
 
     const pictureCountByNode = new Map<string, number>()
-    let picturesWithDate = 0
-    let picturesWithGps = 0
-    let earliestPictureDate: Date | null = null
-
     for (const p of pictures) {
       for (const tag of p.tags) {
         pictureCountByNode.set(tag.nodeId, (pictureCountByNode.get(tag.nodeId) ?? 0) + 1)
       }
-      const meta = (p.metadata ?? null) as PictureMetadata | null
-      const effectiveDate = p.date ?? meta?.takenAt ?? null
-      if (effectiveDate) {
-        picturesWithDate++
-        const d = new Date(effectiveDate)
-        if (!earliestPictureDate || d < earliestPictureDate) earliestPictureDate = d
-      }
-      if (meta?.gps?.lat != null && meta?.gps?.lng != null) picturesWithGps++
     }
 
     const mostPhotographed = Array.from(pictureCountByNode.entries())
@@ -681,99 +595,6 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
         return { ...toSummary(n), photoCount: count }
       })
       .filter((x): x is MemberSummary & { photoCount: number } => x !== null)
-
-    const untaggedPeople = nodes.filter((n) => !pictureCountByNode.has(n.id)).length
-
-    const today0 = new Date()
-    today0.setHours(0, 0, 0, 0)
-
-    const upcomingBirthdays: TreeInfoUpcomingBirthday[] = []
-    const upcomingAnniversaries: TreeInfoUpcomingAnniversary[] = []
-    const memoriesThisWeek: TreeInfoMemory[] = []
-
-    for (const n of nodes) {
-      if (n.birthDate && !n.deathDate) {
-        const daysUntil = calculateDaysUntil(n.birthDate, { ignoreYear: true })
-        if (daysUntil >= 0 && daysUntil <= 30) {
-          const nextBirthday = new Date(n.birthDate)
-          nextBirthday.setFullYear(today0.getFullYear())
-          if (nextBirthday < today0) nextBirthday.setFullYear(today0.getFullYear() + 1)
-          const age = nextBirthday.getFullYear() - n.birthDate.getFullYear()
-          upcomingBirthdays.push({
-            id: n.id,
-            name: n.fullName,
-            date: nextBirthday,
-            age,
-            daysUntil,
-            picture: getProfilePic(n.id),
-          })
-        }
-      }
-
-      if (n.birthDate) {
-        const daysUntil = calculateDaysUntil(n.birthDate, { ignoreYear: true })
-        if (daysUntil >= 0 && daysUntil <= 30) {
-          const nextOccurrence = new Date(n.birthDate)
-          nextOccurrence.setFullYear(today0.getFullYear())
-          if (nextOccurrence < today0) nextOccurrence.setFullYear(today0.getFullYear() + 1)
-          const yearsAgo = nextOccurrence.getFullYear() - n.birthDate.getFullYear()
-          upcomingAnniversaries.push({
-            id: n.id,
-            name: n.fullName,
-            type: 'birth',
-            date: nextOccurrence,
-            yearsAgo,
-            picture: getProfilePic(n.id),
-          })
-        }
-      }
-
-      if (n.deathDate) {
-        const daysUntil = calculateDaysUntil(n.deathDate, { ignoreYear: true })
-        if (daysUntil >= 0 && daysUntil <= 30) {
-          const nextOccurrence = new Date(n.deathDate)
-          nextOccurrence.setFullYear(today0.getFullYear())
-          if (nextOccurrence < today0) nextOccurrence.setFullYear(today0.getFullYear() + 1)
-          const yearsAgo = nextOccurrence.getFullYear() - n.deathDate.getFullYear()
-          upcomingAnniversaries.push({
-            id: n.id,
-            name: n.fullName,
-            type: 'death',
-            date: nextOccurrence,
-            yearsAgo,
-            picture: getProfilePic(n.id),
-          })
-        }
-      }
-    }
-
-    const addedMemoryPics = new Set<string>()
-    for (const p of pictures) {
-      const meta = (p.metadata ?? null) as PictureMetadata | null
-      const effectiveDate = p.date ?? meta?.takenAt ?? null
-      if (!effectiveDate) continue
-      const d = new Date(effectiveDate)
-      if (!isInCurrentWeekOfYear(d)) continue
-      if (addedMemoryPics.has(p.id)) continue
-      addedMemoryPics.add(p.id)
-
-      const firstTag = p.tags[0]
-      if (!firstTag) continue
-      const node = nodes.find((x) => x.id === firstTag.nodeId)
-      if (!node) continue
-      const yearsAgo = today0.getFullYear() - d.getFullYear()
-      memoriesThisWeek.push({
-        id: p.id,
-        name: node.fullName,
-        date: d,
-        yearsAgo,
-        picture: p.fileKey,
-      })
-    }
-
-    upcomingBirthdays.sort((a, b) => a.daysUntil - b.daysUntil)
-    upcomingAnniversaries.sort((a, b) => a.date.getTime() - b.date.getTime())
-    memoriesThisWeek.sort((a, b) => a.date.getTime() - b.date.getTime())
 
     const byRole: Record<TreeAccessRole, number> = { VIEWER: 0, EDITOR: 0, ADMIN: 0 }
     const collaboratorList = accesses.map((a) => {
@@ -811,31 +632,14 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
 
     const mostPhotographedTop = mostPhotographed[0] ?? null
 
-    const ageAtDeathBuckets = AGE_BUCKETS.map((b) => ({
-      label: b.label,
-      count: ageAtDeathCounts.get(b.label) ?? 0,
-    })).filter((b) => b.count > 0)
-    const birthDecadeBuckets = Array.from(birthDecadeCounts.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([decade, count]) => ({ decade, count }))
-
-    const topBirthPlaces = Array.from(birthPlaceMap.values())
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5)
-      .map((x) => ({ place: x.display, count: x.count }))
-    const topDeathPlaces = Array.from(deathPlaceMap.values())
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 5)
-      .map((x) => ({ place: x.display, count: x.count }))
-
     const info: TreeInfo = {
       tree: {
         id: tree.id,
         slug: tree.slug,
         name: tree.name,
+        nameUr: tree.nameUr,
         createdAt: tree.createdAt,
         updatedAt: tree.updatedAt,
-        newsletter: tree.newsletter,
         ageInDays,
         lastActivityAt,
         deletionRequest: tree.deletionRequest,
@@ -850,12 +654,6 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
         genderBreakdown,
         livingCount,
         deceasedCount,
-        withBirthDate,
-        withDeathDate,
-        withBiography,
-        withProfilePicture,
-        withBirthPlace,
-        withGender,
         avgAgeLiving: countAgeLiving > 0 ? sumAgeLiving / countAgeLiving : null,
         avgAgeAtDeath: countAgeAtDeath > 0 ? sumAgeAtDeath / countAgeAtDeath : null,
       },
@@ -876,34 +674,6 @@ export async function getTreeInfo(slug: string): Promise<TreeInfoResult> {
         avgChildrenPerParent,
         largestFamily,
         topFamilies,
-      },
-      lifeStats: {
-        longestLived,
-        topLongestLived: deceasedByAge
-          .slice()
-          .sort((a, b) => b.ageAtDeath - a.ageAtDeath)
-          .slice(0, 5),
-        ageAtDeathBuckets,
-        birthDecadeBuckets,
-      },
-      places: {
-        topBirthPlaces,
-        topDeathPlaces,
-        uniqueBirthPlaces: birthPlaceMap.size,
-        uniqueDeathPlaces: deathPlaceMap.size,
-      },
-      pictures: {
-        total: pictures.length,
-        withDate: picturesWithDate,
-        withGps: picturesWithGps,
-        earliestDate: earliestPictureDate,
-        mostPhotographed,
-        untaggedPeople,
-      },
-      upcomingEvents: {
-        birthdays: upcomingBirthdays,
-        anniversaries: upcomingAnniversaries,
-        memoriesThisWeek,
       },
       collaborators: {
         byRole,

@@ -13,6 +13,7 @@ import {
   useEdgeOperations,
   useNodeOperations,
   useNodeUpdateForm,
+  useCanvasMode,
 } from '@/hooks'
 
 import {
@@ -21,6 +22,7 @@ import {
   NodeCreateModal,
   UnionPickModal,
   UnionEditModal,
+  EdgeDeleteModal,
   ViewingOptions,
 } from '@/components/tree/modal'
 import { EdgeContextMenu } from '@/components/tree/context'
@@ -39,10 +41,11 @@ import {
 } from '@/ui'
 
 import { Tree, TreeEdge, TreeNode, Union } from '@/types'
+import { getTreeName } from '@/utils/tree-name'
 
 import { ocean } from '@/styles/colors'
 
-import { positionCoupleNodes } from '@/components/tree/layout'
+import { positionCoupleNodes, staggerChildLines } from '@/components/tree/layout'
 
 function getTimestampedTreeExportFilename(slug: string) {
   const timestamp = new Date()
@@ -56,21 +59,13 @@ function getTimestampedTreeExportFilename(slug: string) {
 
 interface StyledTreeProps {
   readonly: boolean
-  canExportGallery: boolean
   tree: Tree
   nodes: TreeNode[]
   edges: TreeEdge[]
   unions: Union[]
 }
 
-export default function StyledTree({
-  readonly,
-  canExportGallery,
-  tree,
-  nodes,
-  edges,
-  unions,
-}: StyledTreeProps) {
+export default function StyledTree({ readonly, tree, nodes, edges, unions }: StyledTreeProps) {
   const t_common = useTranslations('common')
   const t_toasts = useTranslations('toasts')
   const t_treeInfo = useTranslations('tree-info')
@@ -79,6 +74,9 @@ export default function StyledTree({
   const searchParams = useSearchParams()
   const treeContainerRef = useRef<HTMLDivElement | null>(null)
   const autoExportStarted = useRef(false)
+
+  const canvas = useCanvasMode(readonly)
+  const selectTool = canvas.tool === 'select'
 
   const treeState = useTreeState(tree, nodes, edges, unions, {
     initialGenerationsUp: 2,
@@ -101,10 +99,11 @@ export default function StyledTree({
   )
   const nodeOperations = useNodeOperations(tree, nodes)
 
-  const { setTreeNodes } = treeState
-  const handleNodeDrag = useCallback(() => {
-    setTreeNodes((nds) => positionCoupleNodes(nds))
-  }, [setTreeNodes])
+  // couple points and child lines follow live positions, whichever way nodes moved
+  const view = useMemo(() => {
+    const viewNodes = positionCoupleNodes(treeState.treeNodes)
+    return { nodes: viewNodes, edges: staggerChildLines(viewNodes, treeState.treeEdges) }
+  }, [treeState.treeNodes, treeState.treeEdges])
   const exportMetadata = useMemo(() => {
     const generatedDate = new Intl.DateTimeFormat(locale, {
       day: 'numeric',
@@ -113,13 +112,13 @@ export default function StyledTree({
     }).format(new Date())
 
     return {
-      familyName: tree.name,
+      familyName: getTreeName(tree, locale),
       stats: [t_treeInfo('export-image-stat-members', { count: nodes.length })],
       generatedLabel: t_treeInfo('export-image-generated', { date: generatedDate }),
       footerLabel: '',
       footerDomain: '',
     }
-  }, [locale, nodes.length, t_treeInfo, tree.name])
+  }, [locale, nodes.length, t_treeInfo, tree])
   const { isExporting, exportTreeImage } = useTreeImageExport(
     treeContainerRef,
     getTimestampedTreeExportFilename(tree.slug),
@@ -139,6 +138,19 @@ export default function StyledTree({
     toast.success(t_treeInfo('export-image-success'))
   }, [exportTreeImage, t_errors, t_treeInfo])
 
+  const focusParam = searchParams.get('focus')
+  const focusHandled = useRef(false)
+  const { setFocus } = treeState
+  useEffect(() => {
+    if (!focusParam || focusHandled.current || !nodes.some((n) => n.id === focusParam)) return
+    // wait for React Flow's initial fitView so it does not override centering
+    const timeout = window.setTimeout(() => {
+      focusHandled.current = true
+      setFocus(focusParam)
+    }, 400)
+    return () => window.clearTimeout(timeout)
+  }, [focusParam, nodes, setFocus])
+
   useEffect(() => {
     if (searchParams.get('export') !== '1' || autoExportStarted.current) return
     autoExportStarted.current = true
@@ -151,7 +163,7 @@ export default function StyledTree({
   }, [handleExportImage, searchParams])
 
   return (
-    <EdgeMenuProvider value={treeState.toggleEdgeMenu}>
+    <EdgeMenuProvider value={canvas.editEnabled ? treeState.toggleEdgeMenu : null}>
       <div ref={treeContainerRef} className="relative h-full w-full overflow-hidden">
         <TreeOverlay
           readonly={readonly}
@@ -162,6 +174,11 @@ export default function StyledTree({
           onFocus={treeState.setViewingOptionsShown}
           onExportImage={handleExportImage}
           exportingImage={isExporting}
+          tool={canvas.tool}
+          onToolChange={canvas.setTool}
+          showToolSwitch={!canvas.isTouch}
+          editEnabled={canvas.editEnabled}
+          onToggleEdit={canvas.toggleEdit}
         />
         {isExporting && (
           <div
@@ -196,9 +213,7 @@ export default function StyledTree({
         />
         <NodeInfoModal
           readonly={readonly}
-          canExportGallery={canExportGallery}
           showModal={treeState.displayInfo}
-          treeSlug={tree.slug}
           node={treeState.selectedNode}
           nodes={nodes}
           unions={unions}
@@ -219,8 +234,8 @@ export default function StyledTree({
         />
         <ReactFlow
           dir="ltr"
-          nodes={treeState.treeNodes}
-          edges={treeState.treeEdges}
+          nodes={view.nodes}
+          edges={view.edges}
           onNodesChange={treeState.onTreeNodesChange}
           onEdgesChange={treeState.onTreeEdgesChange}
           nodeTypes={REACT_FLOW_NODE_TYPES}
@@ -230,21 +245,23 @@ export default function StyledTree({
             if (code === '002') return
             console.warn(`[React Flow]: ${message}`)
           }}
-          onConnect={readonly ? undefined : edgeOperations.onConnect}
+          onConnect={canvas.editEnabled ? edgeOperations.onConnect : undefined}
           onPaneClick={treeState.collapseAllNodes}
           connectionLineType={ConnectionLineType.SmoothStep}
           connectionLineComponent={StyledEdge}
-          panOnDrag
+          panOnDrag={selectTool ? [1, 2] : true}
+          selectionOnDrag={selectTool}
+          multiSelectionKeyCode={['Shift', 'Meta', 'Control']}
+          onPaneContextMenu={selectTool ? (e) => e.preventDefault() : undefined}
           zoomOnScroll
           deleteKeyCode={null}
           nodesDraggable={!readonly}
           snapToGrid
           snapGrid={[12, 12]}
-          onNodeDrag={handleNodeDrag}
-          onNodeDragStop={handleNodeDrag}
-          nodesConnectable={!readonly}
+          nodesConnectable={canvas.editEnabled}
           edgesFocusable={false}
-          className={'bg-ocean-50 h-full w-full shadow-inner'}
+          // select-none: a box-selection drag must not start a native text selection
+          className={'bg-ocean-50 h-full w-full shadow-inner select-none'}
           onlyRenderVisibleElements={false}
           proOptions={{ hideAttribution: true }}
           fitView
@@ -255,7 +272,7 @@ export default function StyledTree({
           <Background gap={24} size={1} color={ocean[300]} />
         </ReactFlow>
         <EdgeContextMenu
-          visible={treeState.edgeContextMenu.visible && !readonly}
+          visible={treeState.edgeContextMenu.visible && canvas.editEnabled}
           x={treeState.edgeContextMenu.x}
           y={treeState.edgeContextMenu.y}
           edgeId={treeState.edgeContextMenu.edgeId}
@@ -347,92 +364,20 @@ export default function StyledTree({
           onPick={(unionId) => treeState.applyUnionPick(unionId)}
           onCancel={treeState.dismissUnionPick}
         />
-        {(() => {
-          const edgeId = treeState.confirmEdgeDelete.edgeId
-          if (!edgeId) {
-            return (
-              <Dialog
-                open={treeState.confirmEdgeDelete.open}
-                onOpenChange={treeState.closeEdgeDeleteConfirmation}
-              >
-                <DialogContent className="text-ocean-400" />
-              </Dialog>
+        <EdgeDeleteModal
+          open={treeState.confirmEdgeDelete.open}
+          edgeId={treeState.confirmEdgeDelete.edgeId}
+          edges={edges}
+          unions={unions}
+          nodes={nodes}
+          loading={treeState.loading}
+          onConfirm={(edgeId, opts) =>
+            treeState.withAsync(() =>
+              edgeOperations.deleteEdge(edgeId, treeState.closeEdgeDeleteConfirmation, opts)
             )
           }
-
-          const isCoupleLeg = edgeId.startsWith('ue:')
-          const parts = edgeId.split(':')
-          const dbEdge = edges.find((e) => e.id === edgeId)
-
-          const isUnion =
-            (isCoupleLeg && (parts[2] === 'a' || parts[2] === 'b' || parts[2] === 's')) ||
-            dbEdge?.type === 'SPOUSE'
-
-          const unionId = isCoupleLeg
-            ? parts[1]
-            : isUnion && dbEdge
-              ? unions.find(
-                  (u) =>
-                    (u.spouseAId === dbEdge.fromNodeId && u.spouseBId === dbEdge.toNodeId) ||
-                    (u.spouseAId === dbEdge.toNodeId && u.spouseBId === dbEdge.fromNodeId)
-                )?.id
-              : undefined
-
-          const childrenCount = unionId
-            ? nodes.filter((n) => n.childOfUnionId === unionId).length
-            : 0
-
-          return (
-            <Dialog
-              open={treeState.confirmEdgeDelete.open}
-              onOpenChange={treeState.closeEdgeDeleteConfirmation}
-            >
-              <DialogContent className="text-ocean-400">
-                <DialogHeader>
-                  <DialogTitle>
-                    {isUnion ? t_toasts('union-delete-title') : t_toasts('child-detach-title')}
-                  </DialogTitle>
-                  <DialogDescription className="my-2">
-                    {isUnion
-                      ? t_toasts('union-delete-description')
-                      : t_toasts('child-detach-description')}
-                  </DialogDescription>
-                  {isUnion && childrenCount > 0 && (
-                    <DialogDescription className="my-2">
-                      {t_toasts('union-delete-children-warning', { count: childrenCount })}
-                    </DialogDescription>
-                  )}
-                </DialogHeader>
-                <DialogFooter>
-                  <Button
-                    variant="ghost"
-                    onClick={() => treeState.closeEdgeDeleteConfirmation()}
-                    disabled={treeState.loading}
-                  >
-                    {t_common('cancel')}
-                  </Button>
-                  <Button
-                    variant="default"
-                    className="font-bold"
-                    onClick={() => {
-                      if (treeState.confirmEdgeDelete.edgeId) {
-                        treeState.withAsync(() =>
-                          edgeOperations.deleteEdge(
-                            treeState.confirmEdgeDelete.edgeId!,
-                            treeState.closeEdgeDeleteConfirmation
-                          )
-                        )
-                      }
-                    }}
-                    disabled={treeState.loading}
-                  >
-                    {treeState.loading ? t_common('deleting') : t_common('confirm')}
-                  </Button>
-                </DialogFooter>
-              </DialogContent>
-            </Dialog>
-          )
-        })()}
+          onCancel={treeState.closeEdgeDeleteConfirmation}
+        />
         <Dialog
           open={treeState.confirmDelete.open}
           onOpenChange={treeState.closeDeleteConfirmation}

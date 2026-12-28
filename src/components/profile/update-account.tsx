@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { LoaderIcon, LogOut, SaveIcon } from 'lucide-react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { toast } from 'sonner'
@@ -35,7 +35,6 @@ interface UpdateAccountProps {
   id: string
   name: string
   email: string
-  newsletter: boolean
   language: Language
 }
 
@@ -44,6 +43,7 @@ export const UpdateAccount = (props: UpdateAccountProps) => {
   const t_profile = useTranslations('profile')
   const t_toasts = useTranslations('toasts')
   const t_errors = useTranslations('errors')
+  const locale = useLocale()
 
   const [loading, setLoading] = useState<boolean>(false)
   const [currentTab, setCurrentTab] = useState<'profile' | 'account'>('profile')
@@ -56,14 +56,12 @@ export const UpdateAccount = (props: UpdateAccountProps) => {
     resolver: zodResolver(UpdateProfileSchema),
     defaultValues: {
       name: props.name,
-      newsletter: props.newsletter,
       language: initialLanguage,
       email: props.email,
     },
   })
 
   const name = hookForm.watch('name')
-  const newsletter = hookForm.watch('newsletter')
   const language = hookForm.watch('language')
 
   /**
@@ -91,6 +89,7 @@ export const UpdateAccount = (props: UpdateAccountProps) => {
       <Form {...hookForm}>
         <form onSubmit={hookForm.handleSubmit(onSubmit)}>
           <Tabs.Root
+            dir={locale === 'ur' ? 'rtl' : 'ltr'}
             value={currentTab}
             onValueChange={(value) => setCurrentTab(value as 'profile' | 'account')}
           >
@@ -110,7 +109,7 @@ export const UpdateAccount = (props: UpdateAccountProps) => {
             </Tabs.List>
             <Tabs.Content value="profile">
               <TypographyH5 className="mt-2">{t_profile('profile-tab')}</TypographyH5>
-              <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-2 flex-col items-start rounded-xl border-2 p-3 text-left">
+              <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-2 flex-col items-start rounded-xl border-2 p-3 text-start">
                 <FormField
                   control={hookForm.control}
                   name="name"
@@ -129,30 +128,6 @@ export const UpdateAccount = (props: UpdateAccountProps) => {
                         />
                       </FormControl>
                       <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <div className="bg-ocean-200/15 mx-auto my-3 h-1 w-full rounded" />
-                <FormField
-                  control={hookForm.control}
-                  name="newsletter"
-                  render={(_) => (
-                    <FormItem className="w-fit">
-                      <FormLabel className="font-bold">{t_profile('newsletter')}</FormLabel>
-                      <FormDescription className="text-sm opacity-70">
-                        {t_profile('newsletter-description')}
-                      </FormDescription>
-                      <FormControl className="mb-5 flex w-max">
-                        <StyledSelector
-                          types={['Enabled', 'Disabled'] as const}
-                          value={hookForm.getValues('newsletter') ? 'Enabled' : 'Disabled'}
-                          setValue={(value) => hookForm.setValue('newsletter', value === 'Enabled')}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                      <FormDescription className="opacity-70">
-                        {t_profile('newsletter-description-alert')}
-                      </FormDescription>
                     </FormItem>
                   )}
                 />
@@ -181,12 +156,7 @@ export const UpdateAccount = (props: UpdateAccountProps) => {
               <div className="my-5 flex w-full justify-between gap-2">
                 <Button
                   type="submit"
-                  disabled={
-                    loading ||
-                    (name === props.name &&
-                      newsletter === props.newsletter &&
-                      language === initialLanguage)
-                  }
+                  disabled={loading || (name === props.name && language === initialLanguage)}
                 >
                   {loading ? (
                     <LoaderIcon size={16} className="animate-spin" />
@@ -209,7 +179,7 @@ export const UpdateAccount = (props: UpdateAccountProps) => {
             </Tabs.Content>
             <Tabs.Content value="account">
               <TypographyH5 className="mt-2">{t_profile('account-tab')}</TypographyH5>
-              <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-2 flex flex-col items-start rounded-xl border-2 p-3 text-left">
+              <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-2 flex flex-col items-start rounded-xl border-2 p-3 text-start">
                 <FormField
                   name="email"
                   render={({ field }) => (

@@ -1,5 +1,7 @@
 import z from 'zod'
 
+import { MAX_MARRIAGES } from '@/utils/constants'
+
 export const TreeAccessRole = ['VIEWER', 'EDITOR', 'ADMIN'] as const
 export type TreeAccessRole = (typeof TreeAccessRole)[number]
 
@@ -40,22 +42,19 @@ export const ActivityAction = [
 ] as const
 export type ActivityAction = (typeof ActivityAction)[number]
 
-// Schema for updating a tree's shared note
-export const MAX_TREE_NOTE_LENGTH = 10_000
-
-export const UpdateTreeNoteSchema = z.object({
-  treeId: z.string().min(1),
-  content: z.string().max(MAX_TREE_NOTE_LENGTH, { message: 'error-note-too-long' }),
-})
-export type UpdateTreeNoteSchema = z.infer<typeof UpdateTreeNoteSchema>
-
 // Schema for creating a new tree
 export const CreateTreeSchema = z.object({
   name: z
     .string()
     .min(3, { message: 'tree-name-too-short' })
     .max(100, { message: 'tree-name-too-long' }),
-  newsletter: z.boolean().optional(),
+  // '' clears the Urdu name; undefined leaves it unchanged
+  nameUr: z
+    .string()
+    .trim()
+    .max(100, { message: 'tree-name-too-long' })
+    .nullish()
+    .transform((value) => (value === undefined ? undefined : value || null)),
   members: z
     .array(
       z.object({
@@ -74,6 +73,7 @@ export const TreeSchema = z.object({
   id: z.string(),
   slug: z.string(),
   name: z.string(),
+  nameUr: z.string().nullish(),
   createdAt: z.date(),
   updatedAt: z.date(),
 })
@@ -101,7 +101,6 @@ export const UpdateProfileSchema = z.object({
     .min(1, { message: 'username-required' })
     .max(40, { message: 'username-too-long' }),
   email: z.string().email({ message: 'email-invalid' }),
-  newsletter: z.boolean().optional(),
   language: z.enum(['UR', 'EN']),
 })
 
@@ -112,15 +111,15 @@ export const CreateTreeNodeSchema = z
     treeId: z.string().min(1),
     fullName: z.string().trim().min(1, { message: 'full-name-required' }),
     married: z.boolean().optional(),
-    spouseName: z.string().trim().max(100).optional(),
+    spouseNames: z.array(z.string().trim().max(100)).max(MAX_MARRIAGES).optional(),
     servingAs: z.string().optional().nullable(),
   })
   .superRefine((data, ctx) => {
-    if (data.married && !data.spouseName) {
+    if (data.married && !data.spouseNames?.some((name) => name.length > 0)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'spouse-name-required',
-        path: ['spouseName'],
+        path: ['spouseNames', 0],
       })
     }
   })
@@ -135,6 +134,14 @@ export const UpdateTreeNodeSchema = z.object({
 })
 
 export type UpdateTreeNodeInput = z.TypeOf<typeof UpdateTreeNodeSchema>
+
+export const LinkTreeNodeSchema = z.object({
+  treeId: z.string().min(1),
+  nodeId: z.string().min(1),
+  linkedNodeId: z.string().min(1).nullable(),
+})
+
+export type LinkTreeNodeInput = z.TypeOf<typeof LinkTreeNodeSchema>
 
 export const CreateTreeEdgeSchema = z.object({
   treeId: z.string().min(1),

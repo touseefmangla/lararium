@@ -17,7 +17,6 @@ vi.mock('@/auth', () => ({ auth: vi.fn(), signOut: vi.fn() }))
 vi.mock('@/server/utils', () => ({
   assertAuthenticated: vi.fn(),
   assertRole: vi.fn(),
-  slugify: vi.fn(),
   getChanges: vi.fn(),
   checkTreeAccess: vi.fn(),
   getUserById: vi.fn(),
@@ -312,7 +311,6 @@ const emptyTree = {
   slug: 'family',
   name: 'Family',
   type: 'HUMAN' as const,
-  newsletter: true,
   createdAt: new Date(2026, 0, 1),
   updatedAt: new Date(2026, 0, 1),
   nodes: [] as ReturnType<typeof makeNode>[],
@@ -356,10 +354,6 @@ describe('getTreeInfo', () => {
     })
     expect(info.generations.depth).toBe(0)
     expect(info.relationships.topFamilies).toEqual([])
-    expect(info.lifeStats.topLongestLived).toEqual([])
-    expect(info.places.topBirthPlaces).toEqual([])
-    expect(info.pictures.mostPhotographed).toEqual([])
-    expect(info.upcomingEvents.birthdays).toEqual([])
     expect(info.collaborators.list).toEqual([])
     expect(info.activity.totalLogs).toBe(0)
   })
@@ -387,7 +381,6 @@ describe('getTreeInfo', () => {
     })
     expect(info.demographics.livingCount).toBe(2)
     expect(info.demographics.deceasedCount).toBe(2)
-    expect(info.demographics.withGender).toBe(3)
   })
 
   it('computes generation depth via longest PARENT chain', async () => {
@@ -469,53 +462,7 @@ describe('getTreeInfo', () => {
     expect(info.relationships.largestFamily?.name).toBe('Parent6')
   })
 
-  it('returns topLongestLived sorted by ageAtDeath desc, capped at 5', async () => {
-    const nodes = [90, 85, 80, 75, 70, 65].map((yearsApart, i) =>
-      makeNode({
-        id: `n${i}`,
-        fullName: `M${yearsApart}`,
-        gender: 'FEMALE',
-        birthDate: new Date(1900, 0, 1),
-        deathDate: new Date(1900 + yearsApart, 0, 1),
-      })
-    )
-    mockDb.tree.findFirst.mockResolvedValue({ ...emptyTree, nodes })
-    stubSecondaryQueries()
-
-    const result = await getTreeInfo('family')
-    const info = result as TreeInfoSuccess
-
-    expect(info.lifeStats.topLongestLived).toHaveLength(5)
-    const ages = info.lifeStats.topLongestLived.map((m) => m.ageAtDeath)
-    expect(ages).toEqual([...ages].sort((a, b) => b - a))
-    expect(ages[0]).toBeGreaterThanOrEqual(88)
-    expect(ages[4]).toBeGreaterThanOrEqual(68)
-    expect(info.lifeStats.longestLived?.ageAtDeath).toBe(ages[0])
-  })
-
-  it('dedups places case-insensitively and keeps first-seen casing', async () => {
-    mockDb.tree.findFirst.mockResolvedValue({
-      ...emptyTree,
-      nodes: [
-        makeNode({ id: 'n1', birthPlace: 'Paris' }),
-        makeNode({ id: 'n2', birthPlace: 'paris' }),
-        makeNode({ id: 'n3', birthPlace: 'PARIS' }),
-        makeNode({ id: 'n4', birthPlace: 'Barcelona' }),
-      ],
-    })
-    stubSecondaryQueries()
-
-    const result = await getTreeInfo('family')
-    const info = result as TreeInfoSuccess
-
-    expect(info.places.uniqueBirthPlaces).toBe(2)
-    expect(info.places.topBirthPlaces).toEqual([
-      { place: 'Paris', count: 3 },
-      { place: 'Barcelona', count: 1 },
-    ])
-  })
-
-  it('counts most photographed members and untagged people', async () => {
+  it('counts pictures and picks the most photographed member', async () => {
     mockDb.tree.findFirst.mockResolvedValue({
       ...emptyTree,
       nodes: [
@@ -558,71 +505,9 @@ describe('getTreeInfo', () => {
     const result = await getTreeInfo('family')
     const info = result as TreeInfoSuccess
 
-    expect(info.pictures.total).toBe(3)
-    expect(info.pictures.mostPhotographed).toHaveLength(2)
-    expect(info.pictures.mostPhotographed[0].name).toBe('A')
-    expect(info.pictures.mostPhotographed[0].photoCount).toBe(3)
-    expect(info.pictures.untaggedPeople).toBe(1)
-  })
-
-  it('counts pictures with GPS metadata', async () => {
-    mockDb.tree.findFirst.mockResolvedValue(emptyTree)
-    mockDb.picture.findMany.mockResolvedValue([
-      {
-        id: 'p1',
-        fileKey: 'a.jpg',
-        date: null,
-        metadata: { gps: { lat: 1, lng: 2 } },
-        createdAt: new Date(),
-        tags: [],
-      },
-      {
-        id: 'p2',
-        fileKey: 'b.jpg',
-        date: null,
-        metadata: null,
-        createdAt: new Date(),
-        tags: [],
-      },
-      {
-        id: 'p3',
-        fileKey: 'c.jpg',
-        date: null,
-        metadata: { gps: { lat: 3, lng: 4 } },
-        createdAt: new Date(),
-        tags: [],
-      },
-    ])
-    mockDb.activityLog.count.mockResolvedValue(0)
-    mockDb.activityLog.findMany.mockResolvedValue([])
-    mockDb.activityLog.groupBy.mockResolvedValue([])
-    mockDb.user.findMany.mockResolvedValue([])
-
-    const result = await getTreeInfo('family')
-    const info = result as TreeInfoSuccess
-    expect(info.pictures.withGps).toBe(2)
-  })
-
-  it('includes upcoming birthdays within 30 days', async () => {
-    mockDb.tree.findFirst.mockResolvedValue({
-      ...emptyTree,
-      nodes: [
-        makeNode({
-          id: 'n1',
-          fullName: 'Alice',
-          gender: 'FEMALE',
-          birthDate: new Date(1990, 4, 1),
-        }),
-      ],
-    })
-    stubSecondaryQueries()
-
-    const result = await getTreeInfo('family')
-    const info = result as TreeInfoSuccess
-
-    expect(info.upcomingEvents.birthdays).toHaveLength(1)
-    expect(info.upcomingEvents.birthdays[0].name).toBe('Alice')
-    expect(info.upcomingEvents.birthdays[0].age).toBe(36)
+    expect(info.overview.totalPictures).toBe(3)
+    expect(info.highlights.mostPhotographed?.name).toBe('A')
+    expect(info.highlights.mostPhotographed?.photoCount).toBe(3)
   })
 
   it('returns collaborators list and byRole counts', async () => {
@@ -759,48 +644,6 @@ describe('getTreeInfo', () => {
     expect(info.generations.youngestMember?.name).toBeDefined()
   })
 
-  it('counts completeness fields per member', async () => {
-    mockDb.tree.findFirst.mockResolvedValue({
-      ...emptyTree,
-      nodes: [
-        makeNode({
-          id: 'n1',
-          gender: 'MALE',
-          birthDate: new Date(1970, 0, 1),
-          birthPlace: 'Paris',
-          biography: 'A life',
-          taggedIn: [{ isProfile: true, picture: { fileKey: 'p1.jpg' } }],
-        }),
-        makeNode({
-          id: 'n2',
-          gender: 'UNSPECIFIED',
-          birthDate: null,
-          birthPlace: '   ',
-          biography: '',
-          deathDate: new Date(2020, 0, 1),
-        }),
-        makeNode({
-          id: 'n3',
-          gender: 'FEMALE',
-          birthDate: new Date(1980, 0, 1),
-          birthPlace: 'Barcelona',
-        }),
-      ],
-    })
-    stubSecondaryQueries()
-
-    const result = await getTreeInfo('family')
-    const info = result as TreeInfoSuccess
-    const d = info.demographics
-
-    expect(d.withBirthDate).toBe(2)
-    expect(d.withDeathDate).toBe(1)
-    expect(d.withBiography).toBe(1)
-    expect(d.withBirthPlace).toBe(2)
-    expect(d.withProfilePicture).toBe(1)
-    expect(d.withGender).toBe(2)
-  })
-
   it('counts isolated nodes (members with no edges)', async () => {
     mockDb.tree.findFirst.mockResolvedValue({
       ...emptyTree,
@@ -843,10 +686,8 @@ describe('getTreeInfo', () => {
     expect(info.generations.oldestMember).toBeNull()
     expect(info.generations.youngestMember).toBeNull()
     expect(info.generations.spanYears).toBeNull()
-    expect(info.lifeStats.longestLived).toBeNull()
     expect(info.relationships.largestFamily).toBeNull()
     expect(info.relationships.avgChildrenPerParent).toBeNull()
-    expect(info.pictures.earliestDate).toBeNull()
   })
 
   it('computes avgChildrenPerParent from PARENT edges', async () => {

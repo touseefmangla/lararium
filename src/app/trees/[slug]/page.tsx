@@ -12,11 +12,6 @@ import {
   TreeInfoDemographics,
   TreeInfoGenerations,
   TreeInfoRelationships,
-  TreeInfoLifeStats,
-  TreeInfoPlaces,
-  TreeInfoPictures,
-  TreeInfoCompleteness,
-  TreeInfoUpcomingEvents,
   TreeInfoCollaborators,
 } from '@/components/trees/info'
 
@@ -57,11 +52,6 @@ export default async function TreePage({ params }: { params: Promise<{ slug: str
           <TreeInfoDemographics info={info} />
           <TreeInfoGenerations info={info} />
           <TreeInfoRelationships info={info} />
-          <TreeInfoLifeStats info={info} />
-          <TreeInfoPlaces info={info} />
-          <TreeInfoPictures info={info} />
-          <TreeInfoUpcomingEvents info={info} />
-          <TreeInfoCompleteness info={info} />
           <TreeInfoCollaborators info={info} />
         </div>
       </div>

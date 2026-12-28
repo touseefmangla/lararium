@@ -1,13 +1,16 @@
 import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
-import { getTranslations } from 'next-intl/server'
+import { getLocale, getTranslations } from 'next-intl/server'
 
 import { getLastActiveTree } from '@/server/queries'
+
+import { getTreeName } from '@/utils/tree-name'
 
 import { Icon } from './icon'
 
 export async function LastActive() {
   const t = await getTranslations('home')
+  const locale = await getLocale()
 
   const data = await getLastActiveTree()
   if (!data) return null
@@ -24,7 +27,7 @@ export async function LastActive() {
           <div className="text-pale-ocean text-xs font-semibold tracking-wide uppercase">
             {t('continue')}
           </div>
-          <div className="truncate text-base font-extrabold">{tree.name}</div>
+          <div className="truncate text-base font-extrabold">{getTreeName(tree, locale)}</div>
         </div>
         <ArrowRight
           size={18}

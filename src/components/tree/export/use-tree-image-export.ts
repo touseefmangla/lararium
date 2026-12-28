@@ -226,7 +226,6 @@ async function addExportFrame(
       footerStartY + Math.round(34 * scale),
       contentWidth
     )
-
   }
 
   context.restore()

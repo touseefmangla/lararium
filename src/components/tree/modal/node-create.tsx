@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useEffect, useState, useRef, useCallback } from 'react'
-import { LoaderIcon, X } from 'lucide-react'
+import { LoaderIcon, Plus, X } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { UseFormReturn } from 'react-hook-form'
 import { type z } from 'zod'
@@ -21,7 +21,7 @@ import {
   TypographyH5,
 } from '@/ui'
 
-import { checkKeyDown, cn } from '@/utils'
+import { checkKeyDown, cn, MAX_MARRIAGES } from '@/utils'
 
 interface NodeCreateModalProps {
   showModal: boolean
@@ -35,6 +35,16 @@ export function NodeCreateModal({ showModal, form, onCreate, onClose }: NodeCrea
   const t_trees = useTranslations('trees')
 
   const [loading, setLoading] = useState(false)
+
+  const married = form.watch('married')
+  const spouseNames = form.watch('spouseNames') ?? ['']
+
+  const addSpouse = () => form.setValue('spouseNames', [...spouseNames, ''])
+  const removeSpouse = (index: number) =>
+    form.setValue(
+      'spouseNames',
+      spouseNames.filter((_, i) => i !== index)
+    )
 
   const [modalHeight, setModalHeight] = useState(90)
   const [isDragging, setIsDragging] = useState(false)
@@ -168,13 +178,12 @@ export function NodeCreateModal({ showModal, form, onCreate, onClose }: NodeCrea
         onClick={onClose}
       />
       <div
-        dir="ltr"
         className={cn(
-          'text-ocean-400 fixed inset-x-0 bottom-0 z-50 transition-transform duration-300 ease-out sm:top-0 sm:right-0 sm:h-full',
+          'text-ocean-400 fixed inset-x-0 bottom-0 z-50 transition-transform duration-300 ease-out sm:top-0 sm:right-0 sm:left-auto sm:h-full sm:w-2/5 xl:w-1/3 2xl:w-1/5',
           isDragging ? 'transition-none' : 'transition-transform duration-300',
           isMobile ? 'border-t-8' : 'border-l-8',
           showModal
-            ? 'border-ocean-200 translate-y-0 sm:translate-x-3/5 sm:translate-y-0 md:translate-x-3/5 lg:translate-x-3/5 xl:translate-x-2/3 2xl:translate-x-4/5'
+            ? 'border-ocean-200 translate-y-0 sm:translate-x-0'
             : 'translate-y-full sm:translate-x-full sm:translate-y-0'
         )}
         style={{
@@ -193,7 +202,7 @@ export function NodeCreateModal({ showModal, form, onCreate, onClose }: NodeCrea
           <form
             onSubmit={submit}
             onKeyDown={(e) => checkKeyDown(e)}
-            className="flex h-full w-full flex-col sm:w-2/5 md:w-2/5 lg:w-2/5 xl:w-1/3 2xl:w-1/5"
+            className="flex h-full w-full flex-col"
           >
             <div className="bg-ocean-50 shadow-center-sm flex h-full flex-col overflow-hidden sm:flex sm:flex-row">
               <div
@@ -230,7 +239,7 @@ export function NodeCreateModal({ showModal, form, onCreate, onClose }: NodeCrea
                 </div>
 
                 <TypographyH5 className="mt-5">{t_trees('node-general-info')}</TypographyH5>
-                <div className="border-ocean-200/50 shadow-center bg-pale-ocean mb-2 flex-col items-start rounded-xl border-2 px-3 py-2 text-left">
+                <div className="border-ocean-200/50 shadow-center bg-pale-ocean mb-2 flex-col items-start rounded-xl border-2 px-3 py-2 text-start">
                   {/* Full Name */}
                   <FormField
                     control={form.control}
@@ -271,28 +280,56 @@ export function NodeCreateModal({ showModal, form, onCreate, onClose }: NodeCrea
                     )}
                   />
 
-                  {form.watch('married') && (
-                    <FormField
-                      control={form.control}
-                      name="spouseName"
-                      render={({ field }) => (
-                        <FormItem className="mt-3 w-fit">
-                          <FormLabel>{t_trees('node-spouse-name')}</FormLabel>
-                          <FormControl>
-                            <div className="py-2">
-                              <Input
-                                {...field}
-                                value={field.value ?? ''}
-                                autoComplete="off"
-                                placeholder={t_trees('node-spouse-name')}
-                                disabled={loading}
-                              />
-                            </div>
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
+                  {married && (
+                    <div className="mt-3">
+                      {spouseNames.map((_, index) => (
+                        <FormField
+                          key={index}
+                          control={form.control}
+                          name={`spouseNames.${index}`}
+                          render={({ field }) => (
+                            <FormItem className="mb-2 w-fit">
+                              {index === 0 && <FormLabel>{t_trees('node-spouse-name')}</FormLabel>}
+                              <FormControl>
+                                <div className="flex items-center gap-2 py-1">
+                                  <Input
+                                    {...field}
+                                    value={field.value ?? ''}
+                                    autoComplete="off"
+                                    placeholder={t_trees('node-spouse-name')}
+                                    disabled={loading}
+                                  />
+                                  {spouseNames.length > 1 && (
+                                    <button
+                                      type="button"
+                                      aria-label={t_trees('node-spouse-remove')}
+                                      onClick={() => removeSpouse(index)}
+                                      disabled={loading}
+                                      className="hover:bg-ocean-200/15 rounded p-1 transition-colors"
+                                    >
+                                      <X size={16} className="text-ocean-200" />
+                                    </button>
+                                  )}
+                                </div>
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      ))}
+                      {spouseNames.length < MAX_MARRIAGES && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={addSpouse}
+                          disabled={loading}
+                        >
+                          <Plus size={14} className="me-1" />
+                          <span className="text-sm">{t_trees('node-spouse-add-another')}</span>
+                        </Button>
                       )}
-                    />
+                    </div>
                   )}
 
                   <div className="bg-ocean-200/15 mx-auto my-3 h-1 w-full rounded" />

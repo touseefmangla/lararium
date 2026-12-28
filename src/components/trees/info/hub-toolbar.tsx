@@ -1,13 +1,5 @@
 import Link from 'next/link'
-import {
-  TreePine,
-  CalendarDays,
-  Logs,
-  NotebookPen,
-  Settings2,
-  ArrowUpRight,
-  type LucideIcon,
-} from 'lucide-react'
+import { TreePine, Logs, Settings2, ArrowUpRight, type LucideIcon } from 'lucide-react'
 import { getTranslations } from 'next-intl/server'
 
 import { GoBack } from '@/components/layout'
@@ -58,24 +50,12 @@ export async function TreeInfoHubToolbar({ slug, role }: HubToolbarProps) {
   return (
     <div>
       <GoBack variant="filled" to="/" className="w-auto" />
-      <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3">
         <HubActionCard
           href={`/trees/view/${slug}`}
           icon={TreePine}
           label={t('action-view-tree')}
           description={t('action-view-tree-description')}
-        />
-        <HubActionCard
-          href={`/trees/timeline/${slug}`}
-          icon={CalendarDays}
-          label={t('action-timeline')}
-          description={t('action-timeline-description')}
-        />
-        <HubActionCard
-          href={`/trees/notes/${slug}`}
-          icon={NotebookPen}
-          label={t('action-notes')}
-          description={t('action-notes-description')}
         />
         {canEdit && (
           <>

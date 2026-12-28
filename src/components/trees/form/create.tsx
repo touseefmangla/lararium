@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'next-intl'
 import { useForm, useFieldArray, UseFormReturn, FieldArrayWithId } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import * as Tabs from '@radix-ui/react-tabs'
@@ -189,6 +189,7 @@ export const CreateTree = ({ userId: currentUserId }: CreateTreeProps) => {
   const t_trees = useTranslations('trees')
   const t_errors = useTranslations('errors')
   const t_toasts = useTranslations('toasts')
+  const locale = useLocale()
 
   const [loading, setLoading] = useState<boolean>(false)
   const [currentTree, setCurrentTree] = useState<Tree>()
@@ -199,7 +200,7 @@ export const CreateTree = ({ userId: currentUserId }: CreateTreeProps) => {
 
   const form = useForm<FormValues>({
     resolver: zodResolver(CreateTreeSchema),
-    defaultValues: { name: '', newsletter: true, members: [] },
+    defaultValues: { name: '', nameUr: '', members: [] },
   })
 
   const { fields, append, remove } = useFieldArray({ control: form.control, name: 'members' })
@@ -270,6 +271,7 @@ export const CreateTree = ({ userId: currentUserId }: CreateTreeProps) => {
     setCurrentTree(tree)
     form.reset({
       name: tree.name,
+      nameUr: tree.nameUr ?? '',
       members: tree.accesses?.map((a) => ({
         userId: a.userId,
         name: a.user.name,
@@ -291,6 +293,7 @@ export const CreateTree = ({ userId: currentUserId }: CreateTreeProps) => {
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} onKeyDown={(e) => checkKeyDown(e)}>
           <Tabs.Root
+            dir={locale === 'ur' ? 'rtl' : 'ltr'}
             value={currentTab}
             onValueChange={(value) => setCurrentTab(value as 'general' | 'members')}
           >
@@ -312,7 +315,7 @@ export const CreateTree = ({ userId: currentUserId }: CreateTreeProps) => {
             </Tabs.List>
             <Tabs.Content value="general" className="space-y-4">
               <TypographyH5 className="mt-5">{t_trees('general-tab')}</TypographyH5>
-              <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-2 flex-col items-start rounded-xl border-2 px-3 py-2 text-left">
+              <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-2 flex-col items-start rounded-xl border-2 px-3 py-2 text-start">
                 <FormField
                   control={form.control}
                   name="name"
@@ -325,6 +328,7 @@ export const CreateTree = ({ userId: currentUserId }: CreateTreeProps) => {
                       <FormControl className="mb-5 flex w-max">
                         <Input
                           {...field}
+                          dir="ltr"
                           autoComplete="off"
                           className="w-auto"
                           placeholder={t_trees('name')}
@@ -335,33 +339,28 @@ export const CreateTree = ({ userId: currentUserId }: CreateTreeProps) => {
                     </FormItem>
                   )}
                 />
-                <div className="bg-ocean-200/15 mx-auto my-3 h-1 w-full rounded" />
-              </div>
-              <TypographyH5 className="mt-5">{t_trees('settings-tab')}</TypographyH5>
-              <div className="border-ocean-200/50 shadow-center bg-pale-ocean flex-col items-start rounded-xl border-2 px-3 py-2">
                 <FormField
                   control={form.control}
-                  name="newsletter"
-                  render={() => {
-                    const value = form.getValues('newsletter')
-                    return (
-                      <FormItem>
-                        <FormLabel>{t_trees('tree-newsletter-weekly')}</FormLabel>
-                        <FormDescription className="mb-2 text-sm opacity-70">
-                          {t_trees('tree-newsletter-weekly-info')}
-                        </FormDescription>
-                        <FormControl>
-                          <StyledSelector
-                            types={['Enabled', 'Disabled'] as const}
-                            value={value == undefined ? '' : value ? 'Enabled' : 'Disabled'}
-                            setValue={(value) => form.setValue('newsletter', value === 'Enabled')}
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )
-                  }}
+                  name="nameUr"
+                  render={({ field }) => (
+                    <FormItem className="w-fit">
+                      <FormLabel>{t_trees('tree-name-ur')}</FormLabel>
+                      <FormControl className="mb-5 flex w-max">
+                        <Input
+                          {...field}
+                          value={field.value ?? ''}
+                          dir="rtl"
+                          lang="ur"
+                          autoComplete="off"
+                          className="font-urdu w-auto leading-[2.2]"
+                          disabled={loading}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
                 />
+                <div className="bg-ocean-200/15 mx-auto my-3 h-1 w-full rounded" />
               </div>
               <div className="my-5">
                 <Button

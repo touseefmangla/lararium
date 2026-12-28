@@ -6,6 +6,8 @@ import { type z } from 'zod'
 
 import { UpdateTreeNodeSchema } from '@/server/schemas'
 
+import { NodeLink } from '@/components/tree/modal/node-link'
+import { NodeAddSpouse } from '@/components/tree/modal/node-add-spouse'
 import { NodeRelations } from '@/components/tree/modal/node-relations'
 
 import {
@@ -97,7 +99,7 @@ export function NodeInfoTabGeneral({
           {actionButtons}
         </div>
       )}
-      <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-5 flex-col items-start rounded-xl border-2 px-3 py-2 text-left">
+      <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-5 flex-col items-start rounded-xl border-2 px-3 py-2 text-start">
         <FormField
           control={form.control}
           name="fullName"
@@ -150,6 +152,8 @@ export function NodeInfoTabGeneral({
           t_trees={t_trees}
         />
       )}
+      {!readonly && node && <NodeAddSpouse node={node} unions={unions} />}
+      {node && <NodeLink node={nodes.find((n) => n.id === node.id) ?? node} readonly={readonly} />}
       {isMobile && <div className="my-6">{actionButtons}</div>}
       {editMode && (
         <div className="mt-auto self-start">

@@ -15,7 +15,7 @@ export function ActivityItem({ log, index }: { log: ActivityLog; index: number }
   const t_logs = useTranslations('log_activities')
   const [isExpanded, setIsExpanded] = useState(false)
 
-  const display = formatActivityLog(log.action, log.metadata as Record<string, any>, t_logs)
+  const display = formatActivityLog(log.action, log.metadata as Record<string, any>, t_logs, locale)
   const hasChanges = display.details && display.details.length > 0
 
   const motions: Variants = {

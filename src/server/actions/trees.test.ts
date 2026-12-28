@@ -27,6 +27,7 @@ vi.mock('@/server/db', () => ({
       deleteMany: vi.fn(),
     },
     treeNode: {
+      count: vi.fn(),
       create: vi.fn(),
       findFirst: vi.fn(),
       findMany: vi.fn(),
@@ -72,7 +73,6 @@ vi.mock('@/server/utils', () => ({
   assertAuthenticated: vi.fn(),
   assertRole: vi.fn(),
   assertTreeWritable: vi.fn(),
-  slugify: vi.fn((s: string) => s.toLowerCase().replace(/\s+/g, '-')),
   getChanges: vi.fn(),
   checkTreeAccess: vi.fn(),
   getUserById: vi.fn(),
@@ -82,7 +82,12 @@ vi.mock('@/server/utils', () => ({
 }))
 
 import { db } from '@/server/db'
-import { assertAuthenticated, assertRole, assertTreeWritable } from '@/server/utils'
+import {
+  assertAuthenticated,
+  assertRole,
+  assertTreeWritable,
+  getChanges,
+} from '@/server/utils'
 import {
   sendTreeDeletedEmail,
   sendTreeDeletionRequestedEmail,
@@ -98,13 +103,17 @@ import {
   removeMember,
   createTreeNode,
   updateTreeNode,
+  linkTreeNode,
+  getLinkableTrees,
+  searchLinkableNodes,
   createTreeEdge,
   createUnion,
+  attachChildToUnion,
   deleteTreeNode,
+  deleteUnion,
   deleteTreeEdge,
   updateUnion,
   getTreeNodes,
-  getTimelineEvents,
   generateShareToken,
   getShareLink,
   joinTreeViaShareToken,
@@ -127,6 +136,14 @@ beforeEach(() => {
   mockDb.union.findMany.mockResolvedValue([])
 })
 
+const parentLinks = (childIds: string[], parentIds: string[]) => ({
+  treeId: 't1',
+  OR: [
+    { type: 'PARENT', fromNodeId: { in: parentIds }, toNodeId: { in: childIds } },
+    { type: 'CHILD', fromNodeId: { in: childIds }, toNodeId: { in: parentIds } },
+  ],
+})
+
 describe('createTree', () => {
   const values = { name: 'My Tree' }
 
@@ -142,6 +159,22 @@ describe('createTree', () => {
     const result = await createTree(values)
     expect(result.error).toBe(false)
     expect(result.tree).toEqual(tree)
+    const data = mockDb.tree.create.mock.calls[0][0].data
+    expect(data.slug).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+  })
+
+  it('persists the Urdu name', async () => {
+    mockDb.tree.create.mockResolvedValue({ id: 't1', accesses: [] })
+    await createTree({ name: 'My Tree', nameUr: ' خاندان ' })
+    expect(mockDb.tree.create.mock.calls[0][0].data.nameUr).toBe('خاندان')
+  })
+
+  it('uses a unique slug even for non-Latin names', async () => {
+    mockDb.tree.create.mockResolvedValue({ id: 't1', accesses: [] })
+    await createTree({ name: 'خاندان' })
+    await createTree({ name: 'خاندان' })
+    const [a, b] = mockDb.tree.create.mock.calls.map((c: any) => c[0].data.slug)
+    expect(a).not.toBe(b)
   })
 
   it('returns error-tree-exists on P2002', async () => {
@@ -156,6 +189,23 @@ describe('createTree', () => {
 describe('updateTree', () => {
   const values = { name: 'Updated', type: 'HUMAN' as const }
 
+  it.each([
+    ['persists', 'نیا', 'نیا'],
+    ['clears', '', null],
+  ])('%s the Urdu name and logs the change', async (_label, input, stored) => {
+    mockDb.tree.findUnique.mockResolvedValue({ id: 't1', name: 'Updated', nameUr: 'پرانا' })
+    mockDb.tree.update.mockResolvedValue({ id: 't1', accesses: [] })
+
+    await updateTree('t1', { name: 'Updated', nameUr: input })
+
+    expect(mockDb.tree.update.mock.calls[0][0].data.nameUr).toBe(stored)
+    expect(getChanges).toHaveBeenCalledWith(
+      expect.objectContaining({ nameUr: 'پرانا' }),
+      { name: 'Updated', nameUr: stored },
+      ['name', 'nameUr']
+    )
+  })
+
   it('returns error when not authenticated', async () => {
     mockAssertAuth.mockRejectedValue(new Error('unauthenticated'))
     const result = await updateTree('t1', values)
@@ -169,7 +219,7 @@ describe('updateTree', () => {
   })
 
   it('updates tree and creates activity log on changes', async () => {
-    const prevTree = { id: 't1', name: 'Old', type: 'HUMAN', newsletter: false }
+    const prevTree = { id: 't1', name: 'Old', type: 'HUMAN' }
     const updatedTree = { id: 't1', name: 'Updated', type: 'HUMAN', accesses: [] }
     mockDb.tree.findUnique.mockResolvedValue(prevTree)
     mockDb.tree.update.mockResolvedValue(updatedTree)
@@ -182,10 +232,11 @@ describe('updateTree', () => {
     const result = await updateTree('t1', values)
     expect(result.error).toBe(false)
     expect(mockDb.activityLog.create).toHaveBeenCalled()
+    expect(mockDb.tree.update.mock.calls[0][0].data).toEqual({ name: 'Updated' })
   })
 
   it('does not create activity log when nothing changed', async () => {
-    const prevTree = { id: 't1', name: 'Updated', type: 'HUMAN', newsletter: false }
+    const prevTree = { id: 't1', name: 'Updated', type: 'HUMAN' }
     const updatedTree = { id: 't1', name: 'Updated', type: 'HUMAN', accesses: [] }
     mockDb.tree.findUnique.mockResolvedValue(prevTree)
     mockDb.tree.update.mockResolvedValue(updatedTree)
@@ -509,6 +560,91 @@ describe('createTreeNode', () => {
   })
 })
 
+describe('linkTreeNode', () => {
+  const values = { treeId: 't1', nodeId: 'n1', linkedNodeId: 'x1' }
+  const node = { id: 'n1', treeId: 't1', fullName: 'Jane', linkedNodeId: null }
+  const target = { id: 'x1', fullName: 'Jane D', treeId: 't2', tree: { id: 't2', name: 'Other' } }
+
+  beforeEach(() => {
+    mockDb.treeNode.findFirst.mockResolvedValueOnce(node).mockResolvedValueOnce(target)
+    mockDb.treeAccess.findFirst.mockResolvedValue({ id: 'a1' })
+    mockDb.treeNode.update.mockResolvedValue({})
+    mockDb.activityLog.create.mockResolvedValue({})
+  })
+
+  it('returns error when the user is not an editor', async () => {
+    mockAssertRole.mockRejectedValue(new Error('error-no-permission'))
+    const result = await linkTreeNode(values)
+    expect(result).toEqual({ error: true, message: 'error-no-permission' })
+    expect(mockDb.treeNode.update).not.toHaveBeenCalled()
+  })
+
+  it('rejects a node in the same tree', async () => {
+    mockDb.treeNode.findFirst.mockReset()
+    mockDb.treeNode.findFirst
+      .mockResolvedValueOnce(node)
+      .mockResolvedValueOnce({ ...target, treeId: 't1' })
+    const result = await linkTreeNode(values)
+    expect(result).toEqual({ error: true, message: 'error-link-same-tree' })
+    expect(mockDb.treeNode.update).not.toHaveBeenCalled()
+  })
+
+  it('rejects a tree the user has no access to', async () => {
+    mockDb.treeAccess.findFirst.mockResolvedValue(null)
+    const result = await linkTreeNode(values)
+    expect(result).toEqual({ error: true, message: 'error-no-permission' })
+    expect(mockDb.treeNode.update).not.toHaveBeenCalled()
+  })
+
+  it('links the node and logs the change', async () => {
+    const result = await linkTreeNode(values)
+    expect(result).toEqual({ error: false })
+    expect(mockDb.treeNode.update).toHaveBeenCalledWith({
+      where: { id: 'n1' },
+      data: { linkedNodeId: 'x1' },
+    })
+    expect(mockDb.activityLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        action: 'NODE_UPDATED',
+        entityId: 'n1',
+        metadata: expect.objectContaining({ link: expect.objectContaining({ linked: true }) }),
+      }),
+    })
+  })
+
+  it('unlinks the node', async () => {
+    mockDb.treeNode.findFirst.mockReset()
+    mockDb.treeNode.findFirst.mockResolvedValueOnce({ ...node, linkedNodeId: 'x1' })
+    const result = await linkTreeNode({ ...values, linkedNodeId: null })
+    expect(result).toEqual({ error: false })
+    expect(mockDb.treeNode.update).toHaveBeenCalledWith({
+      where: { id: 'n1' },
+      data: { linkedNodeId: null },
+    })
+    expect(mockDb.treeAccess.findFirst).not.toHaveBeenCalled()
+  })
+})
+
+describe('getLinkableTrees / searchLinkableNodes', () => {
+  it('lists accessible trees excluding the current one', async () => {
+    mockDb.tree.findMany = vi.fn().mockResolvedValue([{ id: 't2', name: 'B', slug: 'b' }])
+    const result = await getLinkableTrees('t1')
+    expect(result).toEqual({ error: false, trees: [{ id: 't2', name: 'B', slug: 'b' }] })
+  })
+
+  it('refuses to search a tree without access', async () => {
+    mockDb.treeAccess.findFirst.mockResolvedValue(null)
+    expect(await searchLinkableNodes('t2', 'ja')).toEqual({ error: true })
+  })
+
+  it('limits results to 20', async () => {
+    mockDb.treeAccess.findFirst.mockResolvedValue({ id: 'a1' })
+    mockDb.treeNode.findMany.mockResolvedValue([])
+    await searchLinkableNodes('t2', 'ja')
+    expect(mockDb.treeNode.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 20 }))
+  })
+})
+
 describe('updateTreeNode', () => {
   const values = { id: 'n1', treeId: 't1', fullName: 'Jane Doe', gender: 'FEMALE' as const }
 
@@ -533,25 +669,6 @@ describe('updateTreeNode', () => {
     const result = await updateTreeNode(values)
     expect(result.error).toBe(false)
     expect(mockDb.treeNode.update).toHaveBeenCalled()
-  })
-
-  it('rejects birth date changes that would put an existing marriage before birth', async () => {
-    const prevNode = {
-      id: 'n1',
-      fullName: 'John Doe',
-      gender: 'MALE',
-      birthDate: new Date('1980-01-01'),
-      deathDate: null,
-    }
-    mockDb.treeNode.findFirst.mockResolvedValue(prevNode)
-    mockDb.union.findMany.mockResolvedValue([
-      { marriedAt: new Date('2000-01-01'), divorcedAt: null },
-    ])
-
-    const result = await updateTreeNode({ ...values, birthDate: new Date('2001-01-01') })
-
-    expect(result).toEqual({ error: true, message: 'error-married-before-birth' })
-    expect(mockDb.treeNode.update).not.toHaveBeenCalled()
   })
 })
 
@@ -599,7 +716,7 @@ describe('createTreeEdge', () => {
     expect(mockDb.activityLog.create).toHaveBeenCalled()
   })
 
-  it('rejects spouse edge when either member already has two marriages', async () => {
+  it('rejects spouse edge when either member already has the maximum marriages', async () => {
     mockDb.treeNode.findFirst
       .mockResolvedValueOnce({ id: 'n1', fullName: 'A' })
       .mockResolvedValueOnce({ id: 'n2', fullName: 'B' })
@@ -607,6 +724,8 @@ describe('createTreeEdge', () => {
     mockDb.union.findMany.mockResolvedValue([
       { id: 'u1', spouseAId: 'n1', spouseBId: 'x1' },
       { id: 'u2', spouseAId: 'x2', spouseBId: 'n1' },
+      { id: 'u3', spouseAId: 'n1', spouseBId: 'x3' },
+      { id: 'u4', spouseAId: 'x4', spouseBId: 'n1' },
     ])
 
     const result = await createTreeEdge({ ...values, type: 'SPOUSE' })
@@ -619,7 +738,7 @@ describe('createTreeEdge', () => {
 describe('createUnion', () => {
   const values = { treeId: 't1', spouseAId: 'n1', spouseBId: 'n2' }
 
-  it('rejects a third marriage for either spouse', async () => {
+  it('rejects a fifth marriage for either spouse', async () => {
     mockDb.treeNode.findMany.mockResolvedValue([
       { id: 'n1', fullName: 'A' },
       { id: 'n2', fullName: 'B' },
@@ -628,12 +747,35 @@ describe('createUnion', () => {
     mockDb.union.findMany.mockResolvedValue([
       { id: 'u1', spouseAId: 'n1', spouseBId: 'x1' },
       { id: 'u2', spouseAId: 'x2', spouseBId: 'n1' },
+      { id: 'u3', spouseAId: 'n1', spouseBId: 'x3' },
+      { id: 'u4', spouseAId: 'x4', spouseBId: 'n1' },
     ])
 
     const result = await createUnion(values)
 
     expect(result).toEqual({ error: true, message: 'error-member-has-max-marriages' })
     expect(mockDb.union.create).not.toHaveBeenCalled()
+  })
+
+  it('allows a fourth marriage but rejects a fifth', async () => {
+    mockDb.treeNode.findMany.mockResolvedValue([
+      { id: 'n1', fullName: 'A' },
+      { id: 'n2', fullName: 'B' },
+    ])
+    mockDb.union.findFirst.mockResolvedValue(null)
+    mockDb.union.create.mockResolvedValue({ id: 'u9' })
+    mockDb.activityLog.create.mockResolvedValue({})
+    const unions = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ id: `u${i}`, spouseAId: 'n1', spouseBId: `x${i}` }))
+
+    mockDb.union.findMany.mockResolvedValue(unions(3))
+    expect(await createUnion(values)).toEqual({ error: false, unionId: 'u9' })
+
+    mockDb.union.findMany.mockResolvedValue(unions(4))
+    expect(await createUnion(values)).toEqual({
+      error: true,
+      message: 'error-member-has-max-marriages',
+    })
   })
 
   it('rejects marriage dates before a spouse birth date', async () => {
@@ -674,7 +816,7 @@ describe('updateUnion', () => {
     place: null,
   }
 
-  it('rejects updates that would give either spouse a third marriage', async () => {
+  it('rejects updates that would give either spouse a fifth marriage', async () => {
     mockDb.union.findFirst.mockResolvedValue({
       id: 'u_current',
       spouseAId: 'old1',
@@ -692,6 +834,8 @@ describe('updateUnion', () => {
     mockDb.union.findMany.mockResolvedValue([
       { id: 'u1', spouseAId: 'n1', spouseBId: 'x1' },
       { id: 'u2', spouseAId: 'x2', spouseBId: 'n1' },
+      { id: 'u3', spouseAId: 'n1', spouseBId: 'x3' },
+      { id: 'u4', spouseAId: 'x4', spouseBId: 'n1' },
     ])
 
     const result = await updateUnion(values)
@@ -778,6 +922,198 @@ describe('deleteTreeNode', () => {
   })
 })
 
+describe('deleteTreeNode unions', () => {
+  beforeEach(() => {
+    mockDb.treeNode.count.mockResolvedValue(1)
+    mockDb.treeNode.findFirst.mockResolvedValue({ id: 'n1', fullName: 'John' })
+    mockDb.treeEdge.findMany.mockResolvedValue([])
+    mockDb.picture.findMany.mockResolvedValue([])
+    mockDb.treeNode.delete.mockResolvedValue({})
+    mockDb.activityLog.create.mockResolvedValue({})
+  })
+
+  it('clears spouseBId when the node is spouseB', async () => {
+    mockDb.union.findMany.mockResolvedValue([{ id: 'u1', spouseAId: 'a', spouseBId: 'n1' }])
+
+    const result = await deleteTreeNode('n1', 't1')
+
+    expect(result.error).toBe(false)
+    expect(mockDb.union.update).toHaveBeenCalledWith({
+      where: { id: 'u1' },
+      data: { spouseBId: null },
+    })
+    expect(mockDb.union.delete).not.toHaveBeenCalled()
+  })
+
+  it('promotes spouseB when the node is spouseA', async () => {
+    mockDb.union.findMany.mockResolvedValue([{ id: 'u1', spouseAId: 'n1', spouseBId: 'b' }])
+
+    await deleteTreeNode('n1', 't1')
+
+    expect(mockDb.union.update).toHaveBeenCalledWith({
+      where: { id: 'u1' },
+      data: { spouseAId: 'b', spouseBId: null },
+    })
+    expect(mockDb.union.delete).not.toHaveBeenCalled()
+  })
+
+  it('deletes a single-parent union and detaches its children', async () => {
+    mockDb.union.findMany.mockResolvedValue([{ id: 'u1', spouseAId: 'n1', spouseBId: null }])
+
+    await deleteTreeNode('n1', 't1')
+
+    expect(mockDb.treeNode.updateMany).toHaveBeenCalledWith({
+      where: { childOfUnionId: 'u1' },
+      data: { childOfUnionId: null },
+    })
+    expect(mockDb.union.delete).toHaveBeenCalledWith({ where: { id: 'u1' } })
+  })
+
+  it('deletes a childless union instead of leaving a one-partner phantom', async () => {
+    mockDb.treeNode.count.mockResolvedValue(0)
+    mockDb.union.findMany.mockResolvedValue([{ id: 'u1', spouseAId: 'a', spouseBId: 'n1' }])
+
+    await deleteTreeNode('n1', 't1')
+
+    expect(mockDb.union.delete).toHaveBeenCalledWith({ where: { id: 'u1' } })
+    expect(mockDb.union.update).not.toHaveBeenCalled()
+  })
+})
+
+describe('deleteUnion', () => {
+  const union = {
+    id: 'u1',
+    spouseAId: 'a',
+    spouseBId: 'b',
+    marriedAt: null,
+    divorcedAt: null,
+    place: null,
+    spouseA: { fullName: 'A' },
+    spouseB: { fullName: 'B' },
+  }
+
+  beforeEach(() => {
+    mockDb.union.findFirst.mockResolvedValue(union)
+    mockDb.treeEdge.findMany.mockResolvedValue([])
+    mockDb.picture.findMany.mockResolvedValue([])
+    mockDb.treeNode.delete.mockResolvedValue({})
+    mockDb.activityLog.create.mockResolvedValue({})
+  })
+
+  it('returns error when the union is not found', async () => {
+    mockDb.union.findFirst.mockResolvedValue(null)
+    const result = await deleteUnion('u1', 't1')
+    expect(result).toEqual({ error: true, message: 'error-union-not-found' })
+    expect(mockDb.$transaction).not.toHaveBeenCalled()
+  })
+
+  it('detaches children and removes the spouse edge in one transaction', async () => {
+    mockDb.treeNode.findMany.mockResolvedValue([
+      { id: 'c1', fullName: 'Kid', childOfUnionId: 'u1' },
+    ])
+
+    const result = await deleteUnion('u1', 't1')
+
+    expect(result.error).toBe(false)
+    expect(mockDb.$transaction).toHaveBeenCalledTimes(1)
+    expect(mockDb.treeEdge.deleteMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ type: 'SPOUSE' }) })
+    )
+    expect(mockDb.treeNode.updateMany).toHaveBeenCalledWith({
+      where: { treeId: 't1', OR: [{ childOfUnionId: 'u1' }, { id: { in: ['c1'] } }] },
+      data: { childOfUnionId: null },
+    })
+    expect(mockDb.treeEdge.deleteMany).toHaveBeenCalledWith({
+      where: parentLinks(['c1'], ['a', 'b']),
+    })
+    expect(mockDb.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30000 })
+    expect(mockDb.treeNode.delete).not.toHaveBeenCalled()
+    expect(mockDb.union.delete).toHaveBeenCalledWith({ where: { id: 'u1' } })
+  })
+
+  it('deletes the children too when asked', async () => {
+    mockDb.treeNode.findMany.mockResolvedValue([
+      { id: 'c1', fullName: 'Kid 1', childOfUnionId: 'u1' },
+      { id: 'c2', fullName: 'Kid 2', childOfUnionId: null },
+    ])
+    // c2 is drawn under the union only through its parent link
+    mockDb.treeEdge.findMany.mockResolvedValueOnce([
+      { type: 'PARENT', fromNodeId: 'a', toNodeId: 'c2' },
+    ])
+    mockDb.union.findMany.mockResolvedValueOnce([union])
+
+    const result = await deleteUnion('u1', 't1', { deleteChildren: true })
+
+    expect(result.error).toBe(false)
+    expect(mockDb.$transaction).toHaveBeenCalledTimes(1)
+    expect(mockDb.treeNode.delete).toHaveBeenCalledWith({ where: { id: 'c1' } })
+    expect(mockDb.treeNode.delete).toHaveBeenCalledWith({ where: { id: 'c2' } })
+    expect(mockDb.union.delete).toHaveBeenCalledWith({ where: { id: 'u1' } })
+  })
+})
+
+describe('detaching a child', () => {
+  const union = { id: 'u1', spouseAId: 'a', spouseBId: 'b' }
+  const child = { id: 'c1', fullName: 'Kid', childOfUnionId: null }
+
+  beforeEach(() => {
+    mockDb.treeNode.findFirst.mockResolvedValue(child)
+    mockDb.treeNode.findMany.mockResolvedValue([child])
+    mockDb.treeEdge.findMany.mockResolvedValue([{ type: 'CHILD', fromNodeId: 'c1', toNodeId: 'a' }])
+    mockDb.union.findMany.mockResolvedValue([union])
+  })
+
+  it('removes the parent links to the union the child is drawn under', async () => {
+    const result = await attachChildToUnion({ treeId: 't1', unionId: null, childNodeId: 'c1' })
+
+    expect(result).toEqual({ error: false })
+    expect(mockDb.$transaction).toHaveBeenCalledTimes(1)
+    expect(mockDb.treeEdge.deleteMany).toHaveBeenCalledWith({
+      where: parentLinks(['c1'], ['a', 'b']),
+    })
+    expect(mockDb.treeNode.update).toHaveBeenCalledWith({
+      where: { id: 'c1' },
+      data: { childOfUnionId: null },
+    })
+  })
+
+  it('keeps links when attaching to a union', async () => {
+    mockDb.union.findFirst.mockResolvedValue(union)
+    await attachChildToUnion({ treeId: 't1', unionId: 'u1', childNodeId: 'c1' })
+    expect(mockDb.treeEdge.deleteMany).not.toHaveBeenCalled()
+  })
+})
+
+describe('raw ids that are not strings', () => {
+  const filter = { not: 'x' } as any
+
+  it('never reach a query', async () => {
+    mockDb.tree.findMany = vi.fn()
+    mockDb.tree.findFirst.mockResolvedValue({ id: 't9' })
+
+    expect(await searchLinkableNodes(filter, 'a')).toEqual({ error: true })
+    expect(await searchLinkableNodes({} as any, 'a')).toEqual({ error: true })
+    expect(await searchLinkableNodes('t1', filter)).toEqual({ error: true })
+    expect(await searchLinkableNodes('t1', 'a'.repeat(101))).toEqual({ error: true })
+    expect(await getLinkableTrees(filter)).toEqual({ error: true })
+    expect(await getTreeNodes(filter)).toEqual([])
+    expect((await joinTreeViaShareToken(filter)).error).toBe(true)
+    expect((await deleteTreeNode(filter, 't1')).error).toBe(true)
+    expect((await deleteTreeEdge(filter, 't1')).error).toBe(true)
+    expect((await deleteUnion(filter, 't1')).error).toBe(true)
+
+    for (const query of [
+      mockDb.treeNode.findMany,
+      mockDb.treeNode.findFirst,
+      mockDb.tree.findMany,
+      mockDb.tree.findFirst,
+      mockDb.treeEdge.findFirst,
+      mockDb.union.findFirst,
+    ])
+      expect(query).not.toHaveBeenCalled()
+  })
+})
+
 describe('deleteTreeEdge', () => {
   it('returns error when not authenticated', async () => {
     mockAssertAuth.mockRejectedValue(new Error('unauthenticated'))
@@ -829,44 +1165,6 @@ describe('getTreeNodes', () => {
     mockDb.treeNode.findMany.mockResolvedValue(nodes)
     const result = await getTreeNodes('t1')
     expect(result).toEqual(nodes)
-  })
-})
-
-describe('getTimelineEvents', () => {
-  it('returns empty on auth failure', async () => {
-    mockAssertAuth.mockRejectedValue(new Error('unauthenticated'))
-    const result = await getTimelineEvents('my-tree')
-    expect(result).toEqual([])
-  })
-
-  it('returns empty when tree not found', async () => {
-    mockDb.tree.findFirst.mockResolvedValue(null)
-    const result = await getTimelineEvents('my-tree')
-    expect(result).toEqual([])
-  })
-
-  it('returns sorted timeline events', async () => {
-    const birthDate = new Date('1990-01-15')
-    const deathDate = new Date('2020-06-10')
-    mockDb.tree.findFirst.mockResolvedValue({
-      nodes: [
-        {
-          id: 'n1',
-          fullName: 'John',
-          birthDate,
-          deathDate,
-          birthPlace: 'NYC',
-          deathPlace: 'LA',
-          taggedIn: [],
-        },
-      ],
-    })
-
-    const result = await getTimelineEvents('my-tree')
-    expect(result).toHaveLength(2)
-    expect(result[0].type).toBe('birth')
-    expect(result[1].type).toBe('death')
-    expect(result[0].date.getTime()).toBeLessThan(result[1].date.getTime())
   })
 })
 

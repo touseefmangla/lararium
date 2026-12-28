@@ -10,12 +10,15 @@ import { Connection, Edge, addEdge } from 'reactflow'
 import {
   createTreeEdge,
   deleteTreeEdge,
+  deleteTreeNode,
   createUnion,
   deleteUnion,
   attachChildToUnion,
 } from '@/server/actions'
 
 import { decideChildAttachment } from '@/hooks/child-attach-decision'
+
+import { getChildIdOfEdge } from '@/utils/child-of-union'
 
 import { isCoupleId } from '@/components/tree/layout'
 
@@ -202,7 +205,7 @@ export function useEdgeOperations(
   )
 
   const deleteEdge = useCallback(
-    async (edgeId: string, closeContextMenu: () => void) => {
+    async (edgeId: string, closeContextMenu: () => void, opts?: { deleteChildren?: boolean }) => {
       try {
         if (edgeId.startsWith('ue:')) {
           const parts = edgeId.split(':')
@@ -210,28 +213,8 @@ export function useEdgeOperations(
           const kind = parts[2]
 
           if (kind === 'a' || kind === 'b' || kind === 's') {
-            if (kind === 's') {
-              const union = unions.find((u) => u.id === unionId)
-              const spouseEdge = union?.spouseBId
-                ? edges.find(
-                    (edge) =>
-                      edge.type === 'SPOUSE' &&
-                      ((edge.fromNodeId === union.spouseAId && edge.toNodeId === union.spouseBId) ||
-                        (edge.fromNodeId === union.spouseBId && edge.toNodeId === union.spouseAId))
-                  )
-                : undefined
-
-              if (spouseEdge) {
-                const { error, message } = await deleteTreeEdge(spouseEdge.id, tree.id)
-                if (error) {
-                  toast.error(t_errors(message || 'error'))
-                  closeContextMenu()
-                  return
-                }
-              }
-            }
-
-            const { error, message } = await deleteUnion(unionId, tree.id)
+            // the server also removes the SPOUSE edge between the partners
+            const { error, message } = await deleteUnion(unionId, tree.id, opts)
             if (error) toast.error(t_errors(message || 'error'))
             else {
               toast.success(t_toasts('edge-deleted'))
@@ -239,11 +222,13 @@ export function useEdgeOperations(
             }
           } else if (kind === 'c') {
             const childId = parts.slice(3).join(':')
-            const { error, message } = await attachChildToUnion({
-              treeId: tree.id,
-              unionId: null,
-              childNodeId: childId,
-            })
+            const { error, message } = opts?.deleteChildren
+              ? await deleteTreeNode(childId, tree.id)
+              : await attachChildToUnion({
+                  treeId: tree.id,
+                  unionId: null,
+                  childNodeId: childId,
+                })
             if (error) toast.error(t_errors(message || 'error'))
             else {
               toast.success(t_toasts('edge-deleted'))
@@ -261,20 +246,24 @@ export function useEdgeOperations(
           return
         }
 
-        const { error, message } = await deleteTreeEdge(dbEdge.id, tree.id)
+        const spouseUnion =
+          dbEdge.type === 'SPOUSE'
+            ? unions.find(
+                (u) =>
+                  (u.spouseAId === dbEdge.fromNodeId && u.spouseBId === dbEdge.toNodeId) ||
+                  (u.spouseAId === dbEdge.toNodeId && u.spouseBId === dbEdge.fromNodeId)
+              )
+            : undefined
+
+        const childId = getChildIdOfEdge(dbEdge)
+        const { error, message } = spouseUnion
+          ? await deleteUnion(spouseUnion.id, tree.id, opts)
+          : childId && opts?.deleteChildren
+            ? await deleteTreeNode(childId, tree.id)
+            : await deleteTreeEdge(dbEdge.id, tree.id)
         if (error) toast.error(t_errors(message || 'error'))
         else {
           toast.success(t_toasts('edge-deleted'))
-
-          if (dbEdge.type === 'SPOUSE') {
-            const union = unions.find(
-              (u) =>
-                (u.spouseAId === dbEdge.fromNodeId && u.spouseBId === dbEdge.toNodeId) ||
-                (u.spouseAId === dbEdge.toNodeId && u.spouseBId === dbEdge.fromNodeId)
-            )
-            if (union) await deleteUnion(union.id, tree.id)
-          }
-
           router.refresh()
         }
       } catch (e) {

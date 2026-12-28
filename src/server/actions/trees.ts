@@ -4,7 +4,7 @@ import crypto from 'node:crypto'
 import { Prisma } from '@prisma/client'
 import { revalidatePath } from 'next/cache'
 import * as Sentry from '@sentry/nextjs'
-import type { z } from 'zod'
+import { z } from 'zod'
 
 import { db } from '@/server/db'
 import { deleteFileFromS3 } from '@/lib/s3'
@@ -13,18 +13,13 @@ import {
   CreateTreeNodeSchema,
   CreateTreeEdgeSchema,
   UpdateTreeNodeSchema,
+  LinkTreeNodeSchema,
   CreateUnionSchema,
   UpdateUnionSchema,
   AttachChildToUnionSchema,
 } from '@/server/schemas'
 import type { TreeAccessRole } from '@/server/schemas'
-import {
-  slugify,
-  assertRole,
-  assertAuthenticated,
-  assertTreeWritable,
-  getChanges,
-} from '@/server/utils'
+import { assertRole, assertAuthenticated, assertTreeWritable, getChanges } from '@/server/utils'
 
 import {
   sendTreeDeletedEmail,
@@ -33,8 +28,11 @@ import {
 } from '@/lib/email'
 
 import { languageToLocale } from '@/utils/language'
+import { getTreeName } from '@/utils/tree-name'
+import { MAX_MARRIAGES } from '@/utils/constants'
+import { getUnionChildIds, inferChildOfUnionFromEdges } from '@/utils/child-of-union'
 
-import { PictureMetadata, Tree, TreeEdge, TreeNode, TimelineEvent, Union } from '@/types'
+import { PictureMetadata, Tree, TreeEdge, TreeNode, Union } from '@/types'
 
 interface TreeResult {
   error: boolean
@@ -54,6 +52,12 @@ export type TreeExportResult =
 const TREE_DELETION_GRACE_PERIOD_DAYS = 7
 const MS_PER_DAY = 86_400_000
 const TREE_WRITE_ERROR_MESSAGES = ['error-no-permission', 'error-tree-pending-deletion'] as const
+
+// deleting or detaching many children can exceed Prisma's 5s default
+const TRANSACTION_OPTIONS = { timeout: 30000 }
+
+// server actions receive whatever the client sends; reject objects before they reach Prisma
+const IdSchema = z.string().min(1)
 
 const getTreeDeletionAvailableAt = (requestedAt: Date) =>
   new Date(requestedAt.getTime() + TREE_DELETION_GRACE_PERIOD_DAYS * MS_PER_DAY)
@@ -105,14 +109,14 @@ type TreeAdminRecipient = {
 
 async function sendDeletionRequestedEmails({
   admins,
-  treeName,
+  tree,
   treeSlug,
   requestedByName,
   requestedAt,
   availableAt,
 }: {
   admins: TreeAdminRecipient[]
-  treeName: string
+  tree: { name: string; nameUr?: string | null }
   treeSlug: string
   requestedByName: string
   requestedAt: Date
@@ -121,49 +125,51 @@ async function sendDeletionRequestedEmails({
   await Promise.all(
     admins
       .filter((access) => access.user.email)
-      .map((access) =>
-        sendTreeDeletionRequestedEmail({
+      .map((access) => {
+        const locale = access.user.language ? languageToLocale(access.user.language) : 'en'
+        return sendTreeDeletionRequestedEmail({
           recipientEmail: access.user.email!,
           recipientName: access.user.name || access.user.email!,
-          treeName,
+          treeName: getTreeName(tree, locale),
           treeSlug,
           requestedByName,
           requestedAt,
           availableAt,
-          locale: access.user.language ? languageToLocale(access.user.language) : 'en',
+          locale,
         }).catch((err) =>
           Sentry.captureException(err, {
             level: 'warning',
             tags: { action: 'requestTreeDeletion', step: 'send-email' },
           })
         )
-      )
+      })
   )
 }
 
 async function sendDeletedEmails({
   admins,
-  treeName,
+  tree,
 }: {
   admins: TreeAdminRecipient[]
-  treeName: string
+  tree: { name: string; nameUr?: string | null }
 }) {
   await Promise.all(
     admins
       .filter((access) => access.user.email)
-      .map((access) =>
-        sendTreeDeletedEmail({
+      .map((access) => {
+        const locale = access.user.language ? languageToLocale(access.user.language) : 'en'
+        return sendTreeDeletedEmail({
           recipientEmail: access.user.email!,
           recipientName: access.user.name || access.user.email!,
-          treeName,
-          locale: access.user.language ? languageToLocale(access.user.language) : 'en',
+          treeName: getTreeName(tree, locale),
+          locale,
         }).catch((err) =>
           Sentry.captureException(err, {
             level: 'warning',
             tags: { action: 'approveTreeDeletion', step: 'send-email' },
           })
         )
-      )
+      })
   )
 }
 
@@ -211,7 +217,7 @@ async function hardDeleteTree(treeId: string) {
     )
   )
 
-  await sendDeletedEmails({ admins: tree.accesses, treeName: tree.name })
+  await sendDeletedEmails({ admins: tree.accesses, tree })
 
   revalidatePath('/')
   revalidatePath('/trees')
@@ -230,14 +236,14 @@ async function hardDeleteTree(treeId: string) {
  */
 export const createTree = async (values: z.infer<typeof CreateTreeSchema>): Promise<TreeResult> => {
   try {
-    CreateTreeSchema.parse(values)
+    const { nameUr } = CreateTreeSchema.parse(values)
     const userId = await assertAuthenticated()
 
     const tree = await db.tree.create({
       data: {
-        slug: slugify(values.name),
+        slug: crypto.randomUUID(),
         name: values.name,
-        newsletter: values.newsletter,
+        nameUr,
         accesses: { create: { userId, role: 'ADMIN' } },
       },
       include: {
@@ -272,7 +278,7 @@ export const updateTree = async (
   values: z.infer<typeof CreateTreeSchema>
 ): Promise<TreeResult> => {
   try {
-    CreateTreeSchema.parse(values)
+    const { nameUr } = CreateTreeSchema.parse(values)
     const userId = await assertAuthenticated()
     await assertRole(id, userId)
     await assertTreeWritable(id)
@@ -284,8 +290,7 @@ export const updateTree = async (
       where: { id },
       data: {
         name: values.name,
-        newsletter: values.newsletter,
-        slug: slugify(values.name),
+        nameUr,
       },
       include: {
         accesses: {
@@ -294,7 +299,13 @@ export const updateTree = async (
       },
     })
 
-    const changes = getChanges(prevTree, values, ['name', 'newsletter'])
+    const prevNameUr = prevTree.nameUr ?? null
+    const nextNameUr = nameUr === undefined ? prevNameUr : nameUr
+    const changes = getChanges(
+      { ...prevTree, nameUr: prevNameUr },
+      { name: values.name, nameUr: nextNameUr },
+      ['name', 'nameUr']
+    )
 
     if (changes) {
       await db.activityLog.create({
@@ -303,7 +314,7 @@ export const updateTree = async (
           createdBy: userId,
           action: 'TREE_UPDATED',
           entityId: id,
-          metadata: { treeName: values.name, changes },
+          metadata: { treeName: values.name, treeNameUr: nextNameUr, changes },
         },
       })
     }
@@ -371,7 +382,7 @@ export const requestTreeDeletion = async (treeId: string): Promise<TreeDeletionR
 
     await sendDeletionRequestedEmails({
       admins: tree.accesses,
-      treeName: tree.name,
+      tree,
       treeSlug: tree.slug,
       requestedByName: requestedBy?.name || requestedBy?.email || 'Unknown',
       requestedAt: request.requestedAt,
@@ -552,14 +563,15 @@ export const inviteMember = async (
 
     const inviter = await db.user.findUnique({ where: { id: inviterId } })
     if (tree && inviter) {
+      const locale = user.language ? languageToLocale(user.language) : 'en'
       await sendTreeInvitationEmail({
         recipientEmail: user.email!,
         recipientName: user.name || user.email!,
         inviterName: inviter.name || inviter.email!,
-        treeName: tree.name,
+        treeName: getTreeName(tree, locale),
         treeSlug: tree.slug,
         role,
-        locale: user.language ? languageToLocale(user.language) : 'en',
+        locale,
       }).catch((err) =>
         Sentry.captureException(err, {
           level: 'warning',
@@ -782,6 +794,138 @@ export const updateTreeNode = async (
 }
 
 /**
+ * Link a member to a member of another tree the user can access, or unlink.
+ * Editor/admin on `treeId` required.
+ * @param values {z.infer<typeof LinkTreeNodeSchema>}
+ * @returns Promise<TreeResult>
+ */
+export const linkTreeNode = async (
+  values: z.infer<typeof LinkTreeNodeSchema>
+): Promise<TreeResult> => {
+  try {
+    LinkTreeNodeSchema.parse(values)
+    const userId = await assertAuthenticated()
+    await assertRole(values.treeId, userId)
+    await assertTreeWritable(values.treeId)
+
+    const node = await db.treeNode.findFirst({
+      where: { id: values.nodeId, treeId: values.treeId },
+    })
+    if (!node) return { error: true, message: 'error-node-not-found' }
+
+    if (values.linkedNodeId) {
+      const target = await db.treeNode.findFirst({
+        where: { id: values.linkedNodeId },
+        select: { treeId: true },
+      })
+      if (!target) return { error: true, message: 'error-node-not-found' }
+      if (target.treeId === values.treeId) return { error: true, message: 'error-link-same-tree' }
+
+      const access = await db.treeAccess.findFirst({
+        where: { treeId: target.treeId, userId },
+      })
+      if (!access) return { error: true, message: 'error-no-permission' }
+    }
+
+    if ((node.linkedNodeId ?? null) === values.linkedNodeId) return { error: false }
+
+    await db.treeNode.update({
+      where: { id: node.id },
+      data: { linkedNodeId: values.linkedNodeId },
+    })
+
+    await db.activityLog.create({
+      data: {
+        treeId: values.treeId,
+        createdBy: userId,
+        action: 'NODE_UPDATED',
+        entityId: node.id,
+        metadata: {
+          nodeName: node.fullName,
+          // no names: members of this tree may lack access to the linked one
+          link: { linked: !!values.linkedNodeId },
+        },
+      },
+    })
+
+    revalidatePath(`/trees/view`)
+    return { error: false }
+  } catch (e) {
+    if (isTreeWriteError(e)) return { error: true, message: getActionErrorMessage(e) }
+    if (e instanceof Prisma.PrismaClientKnownRequestError) {
+      if (e.code === 'P2025') return { error: true, message: 'error-node-not-found' }
+    }
+    Sentry.captureException(e, { tags: { action: 'linkTreeNode' } })
+    return { error: true, message: 'error' }
+  }
+}
+
+/**
+ * List the other trees the user can access, for the cross-tree link picker.
+ * Auth required.
+ * @param excludeTreeId {string} optional, tree to leave out
+ */
+export const getLinkableTrees = async (
+  excludeTreeId?: string
+): Promise<
+  | { error: false; trees: { id: string; name: string; nameUr: string | null; slug: string }[] }
+  | { error: true }
+> => {
+  try {
+    const userId = await assertAuthenticated()
+    z.string().optional().parse(excludeTreeId)
+    const trees = await db.tree.findMany({
+      where: {
+        accesses: { some: { userId } },
+        ...(excludeTreeId ? { id: { not: excludeTreeId } } : {}),
+      },
+      select: { id: true, name: true, nameUr: true, slug: true },
+      orderBy: { name: 'asc' },
+    })
+    return { error: false, trees }
+  } catch (e) {
+    Sentry.captureException(e, { tags: { action: 'getLinkableTrees' } })
+    return { error: true }
+  }
+}
+
+/**
+ * Search members of a tree the user can access (max 20), for the link picker.
+ * Auth required.
+ * @param treeId {string} the tree to search in
+ * @param query {string} name fragment
+ */
+export const searchLinkableNodes = async (
+  treeId: string,
+  query: string
+): Promise<
+  | { error: false; nodes: { id: string; fullName: string; servingAs: string | null }[] }
+  | { error: true }
+> => {
+  try {
+    const userId = await assertAuthenticated()
+    IdSchema.parse(treeId)
+    const q = z.string().max(100).parse(query).trim()
+    const access = await db.treeAccess.findFirst({ where: { treeId, userId } })
+    if (!access) return { error: true }
+
+    const nodes = await db.treeNode.findMany({
+      where: {
+        treeId,
+        ...(q ? { fullName: { contains: q, mode: 'insensitive' } } : {}),
+      },
+      select: { id: true, fullName: true, servingAs: true },
+      orderBy: { fullName: 'asc' },
+      take: 20,
+    })
+    return { error: false, nodes }
+  } catch (e) {
+    Sentry.captureException(e, { tags: { action: 'searchLinkableNodes' } })
+    return { error: true }
+  }
+}
+
+/**
  * Return true when any member already has the maximum number of couple unions.
  * Single-parent unions do not count as marriages.
  */
@@ -810,7 +954,7 @@ async function hasReachedMarriageLimit(
     if (counts.has(union.spouseBId)) counts.set(union.spouseBId, counts.get(union.spouseBId)! + 1)
   }
 
-  return Array.from(counts.values()).some((count) => count >= 2)
+  return Array.from(counts.values()).some((count) => count >= MAX_MARRIAGES)
 }
 
 /**
@@ -895,6 +1039,136 @@ export const createTreeEdge = async (
 }
 
 /**
+ * Delete the PARENT/CHILD links between children and parents. Left in place they
+ * would draw a detached child back under a union.
+ */
+async function removeParentLinks(
+  tx: Prisma.TransactionClient,
+  treeId: string,
+  childIds: string[],
+  parentIds: string[]
+) {
+  await tx.treeEdge.deleteMany({
+    where: {
+      treeId,
+      OR: [
+        { type: 'PARENT', fromNodeId: { in: parentIds }, toNodeId: { in: childIds } },
+        { type: 'CHILD', fromNodeId: { in: childIds }, toNodeId: { in: parentIds } },
+      ],
+    },
+  })
+}
+
+/** Everything needed to work out which union each child is drawn under. */
+async function getTreeRelations(tx: Prisma.TransactionClient, treeId: string) {
+  const [nodes, edges, unions] = await Promise.all([
+    tx.treeNode.findMany({
+      where: { treeId },
+      select: { id: true, fullName: true, childOfUnionId: true },
+    }),
+    tx.treeEdge.findMany({ where: { treeId } }),
+    tx.union.findMany({ where: { treeId } }),
+  ])
+  return { nodes, edges, unions }
+}
+
+/**
+ * Delete S3 files after their DB rows are gone. Failures are logged, never thrown.
+ */
+async function cleanupS3Files(fileKeys: string[], action: string) {
+  for (const fileKey of fileKeys) {
+    await deleteFileFromS3(fileKey).catch((err) =>
+      Sentry.captureException(err, {
+        level: 'warning',
+        tags: { action, step: 's3-cleanup' },
+      })
+    )
+  }
+}
+
+/**
+ * Remove one node inside an open transaction: its edges, its place in any
+ * union it belongs to, pictures only it appears in, and the node itself.
+ * Returns the S3 keys of deleted pictures so the caller can clean them up
+ * once the transaction has committed.
+ */
+async function removeNodeInTransaction(
+  tx: Prisma.TransactionClient,
+  {
+    nodeId,
+    treeId,
+    userId,
+    nodeName,
+  }: { nodeId: string; treeId: string; userId: string; nodeName: string }
+): Promise<string[]> {
+  const connectedEdges = await tx.treeEdge.findMany({
+    where: { treeId, OR: [{ fromNodeId: nodeId }, { toNodeId: nodeId }] },
+  })
+  if (connectedEdges.length > 0)
+    await tx.treeEdge.deleteMany({
+      where: { id: { in: connectedEdges.map((edge) => edge.id) } },
+    })
+
+  // spouse relations are NoAction, so unions must be repaired by hand
+  const spouseUnions = await tx.union.findMany({
+    where: { treeId, OR: [{ spouseAId: nodeId }, { spouseBId: nodeId }] },
+  })
+  for (const union of spouseUnions) {
+    const hasChildren = (await tx.treeNode.count({ where: { childOfUnionId: union.id } })) > 0
+    if (!hasChildren) {
+      // a childless union with one partner left is a phantom; drop it
+      await tx.union.delete({ where: { id: union.id } })
+    } else if (union.spouseBId === nodeId) {
+      await tx.union.update({ where: { id: union.id }, data: { spouseBId: null } })
+    } else if (union.spouseBId) {
+      await tx.union.update({
+        where: { id: union.id },
+        data: { spouseAId: union.spouseBId, spouseBId: null },
+      })
+    } else {
+      await tx.treeNode.updateMany({
+        where: { childOfUnionId: union.id },
+        data: { childOfUnionId: null },
+      })
+      await tx.union.delete({ where: { id: union.id } })
+    }
+  }
+
+  // Delete pictures where this node is the only tagged member
+  const orphanedPictures = await tx.picture.findMany({
+    where: {
+      treeId,
+      tags: { every: { nodeId }, some: {} },
+    },
+  })
+  if (orphanedPictures.length > 0) {
+    await tx.pictureTag.deleteMany({
+      where: { pictureId: { in: orphanedPictures.map((p) => p.id) } },
+    })
+    await tx.picture.deleteMany({
+      where: { id: { in: orphanedPictures.map((p) => p.id) } },
+    })
+  }
+
+  await tx.treeNode.delete({ where: { id: nodeId } })
+
+  await tx.activityLog.create({
+    data: {
+      treeId,
+      createdBy: userId,
+      action: 'NODE_DELETED',
+      entityId: nodeId,
+      metadata: {
+        nodeName,
+        edgeIds: connectedEdges.map((edge) => edge.id),
+      },
+    },
+  })
+
+  return orphanedPictures.map((p) => p.fileKey)
+}
+
+/**
  * Delete a tree node and all its associated edges.
  * Auth required.
  * @param nodeId - The id of the node to delete
@@ -907,60 +1181,16 @@ export const deleteTreeNode = async (nodeId: string, treeId: string): Promise<Tr
     await assertRole(treeId, userId)
     await assertTreeWritable(treeId)
 
+    IdSchema.parse(nodeId)
     const nodeToDelete = await db.treeNode.findFirst({ where: { id: nodeId, treeId: treeId } })
     if (!nodeToDelete) return { error: true, message: 'error-nodes-not-found' }
 
-    const connectedEdges = await db.treeEdge.findMany({
-      where: { treeId: treeId, OR: [{ fromNodeId: nodeId }, { toNodeId: nodeId }] },
-    })
-
-    await db.$transaction(async (tx) => {
-      if (connectedEdges.length > 0)
-        await tx.treeEdge.deleteMany({
-          where: { id: { in: connectedEdges.map((edge) => edge.id) } },
-        })
-
-      // Delete pictures where this node is the only tagged member
-      const orphanedPictures = await tx.picture.findMany({
-        where: {
-          treeId,
-          tags: { every: { nodeId }, some: {} },
-        },
-      })
-      if (orphanedPictures.length > 0) {
-        await tx.pictureTag.deleteMany({
-          where: { pictureId: { in: orphanedPictures.map((p) => p.id) } },
-        })
-        await tx.picture.deleteMany({
-          where: { id: { in: orphanedPictures.map((p) => p.id) } },
-        })
-
-        // Clean up S3 files (best-effort, outside transaction)
-        for (const pic of orphanedPictures) {
-          await deleteFileFromS3(pic.fileKey).catch((err) =>
-            Sentry.captureException(err, {
-              level: 'warning',
-              tags: { action: 'deleteTreeNode', step: 's3-cleanup' },
-            })
-          )
-        }
-      }
-
-      await tx.treeNode.delete({ where: { id: nodeId } })
-
-      await tx.activityLog.create({
-        data: {
-          treeId: treeId,
-          createdBy: userId,
-          action: 'NODE_DELETED',
-          entityId: nodeId,
-          metadata: {
-            nodeName: nodeToDelete.fullName,
-            edgeIds: connectedEdges.map((edge) => edge.id),
-          },
-        },
-      })
-    })
+    const fileKeys = await db.$transaction(
+      (tx) =>
+        removeNodeInTransaction(tx, { nodeId, treeId, userId, nodeName: nodeToDelete.fullName }),
+      TRANSACTION_OPTIONS
+    )
+    await cleanupS3Files(fileKeys, 'deleteTreeNode')
 
     revalidatePath('/')
     revalidatePath('/trees')
@@ -990,6 +1220,7 @@ export const deleteTreeEdge = async (edgeId: string, treeId: string): Promise<Tr
     await assertRole(treeId, userId)
     await assertTreeWritable(treeId)
 
+    IdSchema.parse(edgeId)
     const edgeToDelete = await db.treeEdge.findFirst({ where: { id: edgeId, treeId: treeId } })
     if (!edgeToDelete) return { error: true, message: 'error-edge-not-found' }
 
@@ -1042,6 +1273,7 @@ export const deleteTreeEdge = async (edgeId: string, treeId: string): Promise<Tr
 export const getTreeNodes = async (treeId: string): Promise<TreeNode[]> => {
   try {
     const userId = await assertAuthenticated()
+    IdSchema.parse(treeId)
 
     const hasAccess = await db.treeAccess.findFirst({ where: { treeId, userId } })
     if (!hasAccess) return []
@@ -1049,107 +1281,6 @@ export const getTreeNodes = async (treeId: string): Promise<TreeNode[]> => {
     return await db.treeNode.findMany({ where: { treeId } })
   } catch (error) {
     Sentry.captureException(error, { tags: { action: 'getTreeNodes' } })
-    return []
-  }
-}
-
-/**
- * Get all major events (births and deaths) for a specific tree by slug
- * @param slug Tree slug
- * @returns Promise<TimelineEvent[]>
- */
-export const getTimelineEvents = async (slug: string): Promise<TimelineEvent[]> => {
-  try {
-    const userId = await assertAuthenticated()
-
-    const tree = await db.tree.findFirst({
-      where: { slug, accesses: { some: { userId } } },
-      include: {
-        nodes: {
-          select: {
-            id: true,
-            fullName: true,
-            birthDate: true,
-            deathDate: true,
-            birthPlace: true,
-            deathPlace: true,
-            taggedIn: {
-              select: {
-                isProfile: true,
-                picture: { select: { fileKey: true, date: true, tags: true } },
-              },
-            },
-          },
-        },
-        Unions: {
-          select: {
-            id: true,
-            spouseAId: true,
-            spouseBId: true,
-            marriedAt: true,
-            divorcedAt: true,
-            place: true,
-          },
-        },
-      },
-    })
-
-    if (!tree) return []
-
-    const events: TimelineEvent[] = []
-
-    tree.nodes.forEach((node) => {
-      if (node.birthDate) {
-        events.push({
-          type: 'birth',
-          date: node.birthDate,
-          name: node.fullName,
-          place: node.birthPlace ?? undefined,
-          picture: node.taggedIn.find((tag) => tag.isProfile)?.picture.fileKey,
-        })
-      }
-
-      if (node.deathDate) {
-        events.push({
-          type: 'death',
-          date: node.deathDate,
-          name: node.fullName,
-          place: node.deathPlace ?? undefined,
-          picture: node.taggedIn.find((tag) => tag.isProfile)?.picture.fileKey,
-        })
-      }
-    })
-
-    const nameById = new Map(tree.nodes.map((n) => [n.id, n.fullName]))
-    ;(tree.Unions ?? []).forEach((u) => {
-      if (!u.spouseBId) return
-      const a = nameById.get(u.spouseAId)
-      const b = nameById.get(u.spouseBId)
-      if (!a || !b) return
-      const couple = `${a} & ${b}`
-
-      if (u.marriedAt) {
-        events.push({
-          type: 'marriage',
-          date: u.marriedAt,
-          name: couple,
-          place: u.place ?? undefined,
-        })
-      }
-
-      if (u.divorcedAt) {
-        events.push({
-          type: 'divorce',
-          date: u.divorcedAt,
-          name: couple,
-          place: u.place ?? undefined,
-        })
-      }
-    })
-
-    return events.sort((a, b) => a.date.getTime() - b.date.getTime())
-  } catch (error) {
-    Sentry.captureException(error, { tags: { action: 'getTimelineEvents' } })
     return []
   }
 }
@@ -1251,6 +1382,9 @@ export const getShareLink = async (treeId: string): Promise<ShareLink | null> =>
 export const joinTreeViaShareToken = async (token: string): Promise<JoinResult> => {
   try {
     const userId = await assertAuthenticated()
+    // an object such as { not: null } would match any shared tree
+    if (!IdSchema.safeParse(token).success)
+      return { error: true, message: 'error-share-token-invalid' }
 
     const tree = await db.tree.findFirst({
       where: { shareToken: token },
@@ -1490,15 +1624,22 @@ export const updateUnion = async (
 }
 
 /**
- * Delete a Union. Children linked to it have their childOfUnionId cleared
- * (SetNull is enforced at the Prisma level).
+ * Delete a Union together with the SPOUSE edge between its partners.
+ * Children drawn under it are detached (childOfUnionId and parent links to the
+ * partners removed) unless `deleteChildren` is set, in which case the child members are deleted too. All DB work runs
+ * in a single transaction.
  */
-export const deleteUnion = async (id: string, treeId: string): Promise<TreeResult> => {
+export const deleteUnion = async (
+  id: string,
+  treeId: string,
+  opts?: { deleteChildren?: boolean }
+): Promise<TreeResult> => {
   try {
     const userId = await assertAuthenticated()
     await assertRole(treeId, userId)
     await assertTreeWritable(treeId)
 
+    IdSchema.parse(id)
     const union = await db.union.findFirst({
       where: { id, treeId },
       include: {
@@ -1508,25 +1649,71 @@ export const deleteUnion = async (id: string, treeId: string): Promise<TreeResul
     })
     if (!union) return { error: true, message: 'error-union-not-found' }
 
-    await db.union.delete({ where: { id } })
+    const fileKeys = await db.$transaction(async (tx) => {
+      const { nodes, edges, unions } = await getTreeRelations(tx, treeId)
+      const childIds = getUnionChildIds(id, nodes, edges, unions)
+      const children = nodes.filter((node) => childIds.includes(node.id))
 
-    await db.activityLog.create({
-      data: {
-        treeId,
-        createdBy: userId,
-        action: 'UNION_DELETED',
-        entityId: id,
-        metadata: {
-          spouseAId: union.spouseAId,
-          spouseBId: union.spouseBId,
-          spouseAName: union.spouseA?.fullName ?? null,
-          spouseBName: union.spouseB?.fullName ?? null,
-          marriedAt: union.marriedAt?.toISOString() ?? null,
-          divorcedAt: union.divorcedAt?.toISOString() ?? null,
-          place: union.place ?? null,
+      if (union.spouseBId)
+        await tx.treeEdge.deleteMany({
+          where: {
+            treeId,
+            type: 'SPOUSE',
+            OR: [
+              { fromNodeId: union.spouseAId, toNodeId: union.spouseBId },
+              { fromNodeId: union.spouseBId, toNodeId: union.spouseAId },
+            ],
+          },
+        })
+
+      const keys: string[] = []
+      if (opts?.deleteChildren) {
+        for (const child of children)
+          keys.push(
+            ...(await removeNodeInTransaction(tx, {
+              nodeId: child.id,
+              treeId,
+              userId,
+              nodeName: child.fullName,
+            }))
+          )
+      } else if (childIds.length > 0) {
+        const spouseIds = [union.spouseAId, union.spouseBId].filter((s): s is string => !!s)
+        await removeParentLinks(tx, treeId, childIds, spouseIds)
+      }
+      // also clears stale ids on children that are drawn elsewhere or were not deleted
+      await tx.treeNode.updateMany({
+        where: {
+          treeId,
+          OR: [{ childOfUnionId: id }, { id: { in: opts?.deleteChildren ? [] : childIds } }],
         },
-      },
-    })
+        data: { childOfUnionId: null },
+      })
+
+      await tx.union.delete({ where: { id } })
+
+      await tx.activityLog.create({
+        data: {
+          treeId,
+          createdBy: userId,
+          action: 'UNION_DELETED',
+          entityId: id,
+          metadata: {
+            spouseAId: union.spouseAId,
+            spouseBId: union.spouseBId,
+            spouseAName: union.spouseA?.fullName ?? null,
+            spouseBName: union.spouseB?.fullName ?? null,
+            marriedAt: union.marriedAt?.toISOString() ?? null,
+            divorcedAt: union.divorcedAt?.toISOString() ?? null,
+            place: union.place ?? null,
+            deletedChildIds: opts?.deleteChildren ? children.map((c) => c.id) : [],
+          },
+        },
+      })
+
+      return keys
+    }, TRANSACTION_OPTIONS)
+    await cleanupS3Files(fileKeys, 'deleteUnion')
 
     revalidatePath('/')
     revalidatePath('/trees')
@@ -1541,8 +1728,8 @@ export const deleteUnion = async (id: string, treeId: string): Promise<TreeResul
 }
 
 /**
- * Set (or clear) a child's childOfUnionId. `unionId: null` detaches the
- * child from any union (rendered via direct PARENT/CHILD edges).
+ * Set (or clear) a child's childOfUnionId. `unionId: null` detaches the child
+ * from the union it is drawn under, including its parent links to the partners.
  */
 export const attachChildToUnion = async (
   values: z.infer<typeof AttachChildToUnionSchema>
@@ -1565,10 +1752,23 @@ export const attachChildToUnion = async (
       if (!union) return { error: true, message: 'error-union-not-found' }
     }
 
-    await db.treeNode.update({
-      where: { id: child.id },
-      data: { childOfUnionId: values.unionId },
-    })
+    await db.$transaction(async (tx) => {
+      if (!values.unionId) {
+        const { nodes, edges, unions } = await getTreeRelations(tx, values.treeId)
+        const drawnUnionId =
+          inferChildOfUnionFromEdges(nodes, edges, unions).get(child.id) ?? child.childOfUnionId
+        const union = unions.find((u) => u.id === drawnUnionId)
+        if (union) {
+          const spouseIds = [union.spouseAId, union.spouseBId].filter((s): s is string => !!s)
+          await removeParentLinks(tx, values.treeId, [child.id], spouseIds)
+        }
+      }
+
+      await tx.treeNode.update({
+        where: { id: child.id },
+        data: { childOfUnionId: values.unionId },
+      })
+    }, TRANSACTION_OPTIONS)
 
     revalidatePath('/')
     revalidatePath('/trees')

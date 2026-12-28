@@ -7,10 +7,13 @@ import {
   computeGenerations,
   createTreeLayout,
   familyTreeLayout,
-  inferChildOfUnionFromEdges,
+  expandGroupChanges,
+  positionCoupleNodes,
+  staggerChildLines,
   nodeHeight,
   nodeWidth,
 } from './layout'
+import { inferChildOfUnionFromEdges } from '@/utils/child-of-union'
 
 const person = (id: string, extra: Partial<TreeNode> = {}): TreeNode => ({
   id,
@@ -38,7 +41,6 @@ const tree = (): Tree => ({
   id: 't1',
   slug: 'tree',
   name: 'Tree',
-  newsletter: false,
   createdAt: new Date(0),
   updatedAt: new Date(0),
 })
@@ -399,7 +401,7 @@ describe('familyTreeLayout ownership edge case (regression)', () => {
   })
 })
 
-describe('computedLayout spouse edge routing', () => {
+describe('computedLayout spouse edges', () => {
   it('routes both spouse edges away from the shared married node', () => {
     const nodes = [
       {
@@ -464,42 +466,315 @@ describe('computedLayout spouse edge routing', () => {
     )
   })
 
-  it('moves the spouse menu button into a clear gap when the midpoint hits another node', () => {
-    const nodes = [
-      {
-        id: 'Member 2',
-        type: 'DEFAULT',
-        data: { node: person('Member 2'), generation: 0 },
-        position: { x: 0, y: 0 },
-      },
-      {
-        id: 'Member 1',
-        type: 'DEFAULT',
-        data: { node: person('Member 1'), generation: 0 },
-        position: { x: 0, y: 0 },
-      },
-      {
-        id: 'Test 11',
-        type: 'DEFAULT',
-        data: { node: person('Test 11'), generation: 0 },
-        position: { x: 0, y: 0 },
-      },
-    ]
-    const edges = [
-      {
-        id: 'e_crossing',
-        source: 'Member 2',
-        target: 'Test 11',
-        data: { type: 'SPOUSE' },
-      },
-    ]
+  it('puts the pair of a marriage without a union on one card', () => {
+    const nodes = ['A', 'Between', 'B'].map((id) => ({
+      id,
+      type: 'DEFAULT',
+      data: { node: person(id), generation: 0 },
+      position: { x: 0, y: 0 },
+    }))
+    const edges = [{ id: 'e', source: 'A', target: 'B', data: { type: 'SPOUSE' } }]
 
-    const { nodes: laidOutNodes, edges: laidOutEdges } = computedLayout(nodes, edges)
-    const member1 = laidOutNodes.find((node) => node.id === 'Member 1')!
-    const buttonX = laidOutEdges[0].data.buttonX
+    const { nodes: laidOut } = computedLayout(nodes, edges)
+    const [a, between, b] = laidOut
 
-    expect(laidOutEdges[0].data.showButton).toBe(true)
-    expect(buttonX < member1.position.x || buttonX > member1.position.x + nodeWidth).toBe(true)
+    expect(Math.abs(b.position.x - a.position.x)).toBe(nodeWidth)
+    expect(a.data.groupIds).toEqual(b.data.groupIds)
+    expect(between.data.groupIds).toBeUndefined()
+  })
+})
+
+describe('marriage cards', () => {
+  const run = (persons: TreeNode[], unions: Union[], edges: TreeEdge[] = []) => {
+    const layout = createTreeLayout(
+      tree(),
+      persons,
+      edges,
+      unions,
+      null,
+      () => {},
+      () => {},
+      () => {}
+    )
+    const computed = computedLayout(layout.nodes, layout.edges)
+    const nodes = positionCoupleNodes(computed.nodes)
+    return { persons, unions, nodes, edges: staggerChildLines(nodes, computed.edges) }
+  }
+  type Result = ReturnType<typeof run>
+  const find = (r: Result, id: string) => r.nodes.find((n) => n.id === id)!
+  const x = (r: Result, id: string) => find(r, id).position.x
+  const centre = (r: Result, id: string) => x(r, id) + nodeWidth / 2
+  const trunkX = (r: Result, uid: string) => x(r, `couple:${uid}`) + 1
+  const buttonX = (r: Result, uid: string) => {
+    const e = r.edges.find((edge) => edge.id === `ue:${uid}:s`)!
+    return x(r, e.source) + nodeWidth + e.data.buttonDx
+  }
+  const row = (r: Result, id: string): string[] => find(r, id).data.groupIds
+
+  /** Invariants every tree must satisfy. */
+  const check = (r: Result) => {
+    const gens = computeGenerations(r.persons, [], r.unions)
+    const widths = widthMap(r.persons)
+    expect(familyTreeLayout(r.persons, r.unions, gens, widths).size).toBe(r.persons.length)
+
+    const cards = r.nodes.filter((n) => n.type === 'DEFAULT')
+    for (const a of cards) {
+      for (const b of cards) {
+        if (a === b || a.position.y !== b.position.y) continue
+        expect(Math.abs(a.position.x - b.position.x)).toBeGreaterThanOrEqual(nodeWidth)
+      }
+    }
+
+    for (const u of r.unions) {
+      if (!u.spouseBId) continue
+      expect(row(r, u.spouseAId)).toContain(u.spouseBId)
+    }
+    for (const card of cards) {
+      const ids: string[] = card.data.groupIds ?? [card.id]
+      ids.forEach((id, i) => {
+        expect(find(r, id).position).toEqual({
+          x: x(r, ids[0]) + i * nodeWidth,
+          y: find(r, ids[0]).position.y,
+        })
+      })
+    }
+
+    // only child lines and marriage buttons: no legs, no spouse lines
+    expect(r.edges.filter((e) => /^ue:[^:]+:[ab]$/.test(e.id))).toEqual([])
+
+    // same-height horizontal child lines never run into each other
+    const lines = r.edges
+      .filter((e) => /^ue:[^:]+:c:/.test(e.id))
+      .map((e) => {
+        const ends = [x(r, e.source) + 1, centre(r, e.target)]
+        return {
+          union: e.source,
+          left: Math.min(...ends),
+          right: Math.max(...ends),
+          height: find(r, e.source).position.y + (e.data?.busOffset ?? 28),
+        }
+      })
+      .filter((l) => l.right - l.left >= 1)
+    for (const a of lines) {
+      for (const b of lines) {
+        if (a.union === b.union || a.height !== b.height) continue
+        expect(a.right < b.left || b.right < a.left).toBe(true)
+      }
+    }
+  }
+
+  const wives = (count: number, singleParent = false, childrenEach = 1) => {
+    const unions = Array.from({ length: count }, (_, i) => union(`u${i + 1}`, 'H', `W${i + 1}`))
+    if (singleParent) unions.push(union('s', 'H', null))
+    const persons = [
+      person('H'),
+      ...Array.from({ length: count }, (_, i) => person(`W${i + 1}`)),
+      ...unions.flatMap((u) =>
+        Array.from({ length: childrenEach }, (_, i) =>
+          person(`c${i}_${u.id}`, { childOfUnionId: u.id })
+        )
+      ),
+    ]
+    return run(persons, unions)
+  }
+
+  const childrenInOrder = (r: Result) => {
+    const order = (key: (u: Union) => number) =>
+      [...r.unions].sort((a, b) => key(a) - key(b)).map((u) => u.id)
+    expect(order((u) => x(r, `c0_${u.id}`))).toEqual(order((u) => trunkX(r, u.id)))
+  }
+
+  it('hangs the trunk and button of a single marriage from the seam', () => {
+    const r = wives(1)
+    check(r)
+    expect(row(r, 'H')).toEqual(['H', 'W1'])
+    expect(trunkX(r, 'u1')).toBe(x(r, 'W1'))
+    expect(buttonX(r, 'u1')).toBe(x(r, 'W1'))
+    expect(find(r, 'couple:u1').position.y + 2).toBe(find(r, 'H').position.y + nodeHeight)
+    expect([find(r, 'H').data.joinedRight, find(r, 'W1').data.joinedLeft]).toEqual([true, true])
+  })
+
+  it.each([
+    [2, ['W1', 'H', 'W2']],
+    [3, ['W1', 'H', 'W2', 'W3']],
+    [4, ['W1', 'H', 'W2', 'W3', 'W4']],
+  ])('keeps %i wives on one card, each marriage under its wife', (count, expected) => {
+    const r = wives(count, false, 2)
+    check(r)
+    childrenInOrder(r)
+    expect(row(r, 'H')).toEqual(expected)
+    for (let i = 1; i <= count; i++) {
+      expect(trunkX(r, `u${i}`)).toBe(centre(r, `W${i}`))
+      // on her own cell, clear of the bottom handle in its middle
+      expect(Math.abs(buttonX(r, `u${i}`) - centre(r, `W${i}`))).toBe(64)
+    }
+  })
+
+  it('drops a single-parent union from that person’s own cell', () => {
+    const r = wives(2, true)
+    check(r)
+    childrenInOrder(r)
+    expect(trunkX(r, 's')).toBe(centre(r, 'H'))
+  })
+
+  it('keeps wives with their own parents on the husband’s card', () => {
+    const unions = [
+      union('h', 'HF', 'HM'),
+      union('w', 'WF', 'WM'),
+      union('v', 'VF', 'VM'),
+      union('u1', 'H', 'W'),
+      union('u2', 'H', 'V'),
+    ]
+    const persons = [
+      ...['HF', 'HM', 'WF', 'WM', 'VF', 'VM'].map((id) => person(id)),
+      person('H', { childOfUnionId: 'h' }),
+      person('W', { childOfUnionId: 'w' }),
+      person('WSib', { childOfUnionId: 'w' }),
+      person('V', { childOfUnionId: 'v' }),
+      person('C', { childOfUnionId: 'u1' }),
+      person('D', { childOfUnionId: 'u2' }),
+    ]
+    const r = run(persons, unions)
+    check(r)
+    expect(row(r, 'H')).toEqual(['W', 'H', 'V'])
+    expect(r.edges.some((e) => e.id === 'ue:w:c:W')).toBe(true)
+  })
+
+  it('survives a cousin marriage', () => {
+    const unions = [
+      union('g', 'GF', 'GM'),
+      union('s1', 'S1', 'S1w'),
+      union('s2', 'S2', 'S2w'),
+      union('k', 'K1', 'K2'),
+    ]
+    const persons = [
+      person('GF'),
+      person('GM'),
+      person('S1', { childOfUnionId: 'g' }),
+      person('S2', { childOfUnionId: 'g' }),
+      person('S1w'),
+      person('S2w'),
+      person('K1', { childOfUnionId: 's1' }),
+      person('K2', { childOfUnionId: 's2' }),
+      person('Baby', { childOfUnionId: 'k' }),
+    ]
+    const r = run(persons, unions)
+    check(r)
+    expect(row(r, 'K1')).toHaveLength(2)
+    expect(find(r, 'Baby').position.y).toBeGreaterThan(find(r, 'K1').position.y)
+  })
+
+  it('handles two sisters married to the same man', () => {
+    const unions = [union('p', 'F', 'M'), union('a', 'H', 'A'), union('b', 'H', 'B')]
+    const persons = [
+      person('F'),
+      person('M'),
+      person('H'),
+      person('A', { childOfUnionId: 'p' }),
+      person('B', { childOfUnionId: 'p' }),
+    ]
+    const r = run(persons, unions)
+    check(r)
+    expect(row(r, 'H')).toEqual(['A', 'H', 'B'])
+  })
+
+  it('puts a woman married twice between her husbands, trunks on their cells', () => {
+    const unions = [union('u1', 'A', 'W'), union('u2', 'B', 'W')]
+    const persons = [
+      person('A'),
+      person('W'),
+      person('B'),
+      person('c0_u1', { childOfUnionId: 'u1' }),
+      person('c0_u2', { childOfUnionId: 'u2' }),
+    ]
+    const r = run(persons, unions)
+    check(r)
+    childrenInOrder(r)
+    expect(row(r, 'W')).toEqual(['A', 'W', 'B'])
+    expect(trunkX(r, 'u1')).toBe(centre(r, 'A'))
+    expect(trunkX(r, 'u2')).toBe(centre(r, 'B'))
+  })
+
+  it('keeps a chain of marriages, and even a ring of them, on one card', () => {
+    const chain = [union('u1', 'H', 'W1'), union('u2', 'H', 'W2'), union('u3', 'X', 'W1')]
+    const people = ['H', 'W1', 'W2', 'X'].map((id) => person(id))
+    const r = run(people, chain)
+    check(r)
+    expect(row(r, 'H')).toEqual(['X', 'W1', 'H', 'W2'])
+
+    check(run(people, [...chain, union('u4', 'X', 'W2')]))
+  })
+
+  it('staggers child lines that would otherwise overlap', () => {
+    const r = wives(2, false, 4)
+    // pull one family across the other
+    const nodes = r.nodes.map((n) =>
+      n.id === 'c3_u1' ? { ...n, position: { x: 2000, y: n.position.y } } : n
+    )
+    const offsets = staggerChildLines(nodes, r.edges)
+      .filter((e) => e.id.includes(':c:'))
+      .map((e) => e.data.busOffset)
+    expect(new Set(offsets).size).toBe(2)
+  })
+
+  it('turns a line off above the marriage whose children it would run beside', () => {
+    const couple = (id: string, x: number) =>
+      ({ id: `couple:${id}`, type: 'COUPLE', position: { x, y: 80 }, data: {} }) as any
+    const kid = (id: string, x: number) =>
+      ({ id, type: 'DEFAULT', position: { x, y: 240 }, data: {} }) as any
+    const drop = (u: string, k: string) =>
+      ({ id: `ue:${u}:c:${k}`, source: `couple:${u}`, target: k }) as any
+    // u2 starts at 900, almost exactly where u1's second child hangs
+    const out = staggerChildLines(
+      [couple('u1', 700), couple('u2', 900), kid('a', 500), kid('b', 798), kid('c', 1100)],
+      [drop('u1', 'a'), drop('u1', 'b'), drop('u2', 'c')]
+    )
+    const offset = (id: string) => out.find((e) => e.id === id)!.data.busOffset
+    expect(offset('ue:u2:c:c')).toBeLessThan(offset('ue:u1:c:b'))
+  })
+
+  describe('expandGroupChanges', () => {
+    const r = wives(2)
+    const at = (id: string, dx: number, dy: number) => ({
+      id,
+      type: 'position' as const,
+      dragging: true,
+      position: { x: x(r, id) + dx, y: find(r, id).position.y + dy },
+    })
+    const moves = (changes: ReturnType<typeof expandGroupChanges>) =>
+      Object.fromEntries(
+        changes.map((c) => {
+          if (c.type !== 'position' || !c.position) return [c.type, null]
+          const from = find(r, c.id).position
+          return [c.id, [c.position.x - from.x, c.position.y - from.y]]
+        })
+      )
+
+    it('moves every cell by the dragged cell’s delta', () => {
+      const out = expandGroupChanges([at('W2', 24, -12)], r.nodes)
+      expect(moves(out)).toEqual({ W1: [24, -12], H: [24, -12], W2: [24, -12] })
+      expect(out).toHaveLength(3)
+    })
+
+    it('keeps the card rigid when several members are already being moved', () => {
+      // grid snapping can give each selected cell a slightly different delta
+      const out = expandGroupChanges(
+        [at('H', 24, 0), at('W1', 12, 0), at('c0_u1', 36, 0), at('W2', 36, 0)],
+        r.nodes
+      )
+      expect(moves(out)).toEqual({ H: [24, 0], W1: [24, 0], W2: [24, 0], c0_u1: [36, 0] })
+      expect(out).toHaveLength(4)
+    })
+
+    it('passes the drag end on to every cell', () => {
+      const out = expandGroupChanges([{ id: 'H', type: 'position', dragging: false }], r.nodes)
+      expect(out).toEqual(row(r, 'H').map((id) => ({ id, type: 'position', dragging: false })))
+    })
+
+    it('leaves other changes and unmarried people alone', () => {
+      const changes = [at('c0_u1', 12, 0), { id: 'H', type: 'select' as const, selected: true }]
+      expect(expandGroupChanges(changes, r.nodes)).toEqual(changes)
+    })
   })
 })
 
@@ -530,12 +805,34 @@ describe('createTreeLayout union spouse edges', () => {
         expect.objectContaining({ id: 'ue:u2:s', source: 'Member 1', target: 'Test 11' }),
       ])
     )
+    // e2 has no union: a leftover from a deleted marriage
+    expect(layout.edges.map((e) => e.id)).not.toContain('e2')
     expect(layout.edges).not.toContainEqual(expect.objectContaining({ id: 'e1' }))
     expect(layout.edges).not.toContainEqual(expect.objectContaining({ id: 'e2' }))
 
     const computed = computedLayout(layout.nodes, layout.edges)
     expect(computed.edges.find((edge) => edge.id === 'ue:u1:s')).toBeDefined()
     expect(computed.edges.find((edge) => edge.id === 'ue:u2:s')).toBeDefined()
+  })
+})
+
+describe('marriage labels', () => {
+  it('sit between the cells and name the spouse only when they are not neighbours', () => {
+    const persons = ['H', 'W1', 'W2', 'W3'].map((id) => person(id))
+    const unions = [
+      { ...union('u1', 'H', 'W1'), divorcedAt: new Date(0) },
+      union('u2', 'H', 'W2'),
+      union('u3', 'H', 'W3'),
+    ]
+    const noop = () => {}
+    const layout = createTreeLayout(tree(), persons, [], unions, null, noop, noop, noop)
+    // row: W1 H W2 W3
+    const { edges } = computedLayout(layout.nodes, layout.edges)
+    const data = (u: string) => edges.find((e) => e.id === `ue:${u}:s`)!.data
+
+    expect(data('u1')).toMatchObject({ labelDx: 0, spouseName: undefined, divorced: true })
+    expect(data('u2')).toMatchObject({ labelDx: 0, spouseName: undefined, divorced: false })
+    expect(data('u3')).toMatchObject({ labelDx: nodeWidth, spouseName: 'H', divorced: false })
   })
 })
 

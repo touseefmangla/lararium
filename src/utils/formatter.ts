@@ -1,5 +1,6 @@
 import { TreeNodeGender } from '@/types'
 import type { ActivityAction } from '@prisma/client'
+import { getTreeName } from './tree-name'
 
 export interface ActivityDisplay {
   title: string
@@ -28,7 +29,8 @@ const formatValue = (value: any, field: string, t: (key: string) => string): str
 export const formatActivityLog = (
   action: ActivityAction,
   metadata: Record<string, any> | null,
-  t: (key: string) => string
+  t: (key: string) => string,
+  locale = 'en'
 ): ActivityDisplay => {
   if (!metadata) return { title: t(action), subtitle: '' }
   const meta = metadata as Record<string, any>
@@ -78,7 +80,7 @@ export const formatActivityLog = (
     case 'TREE_UPDATED':
       return {
         title: t('TREE_UPDATED'),
-        subtitle: `"${meta.treeName}"`,
+        subtitle: `"${getTreeName({ name: meta.treeName, nameUr: meta.treeNameUr }, locale)}"`,
         details: meta.changes
           ? Object.entries(meta.changes).map(
               ([field, change]: [string, any]) =>

@@ -5,6 +5,8 @@ import {
   useReactFlow,
   useNodesState,
   useEdgesState,
+  applyNodeChanges,
+  NodeChange,
   Node as FlowNode,
   Edge as FlowEdge,
 } from 'reactflow'
@@ -21,6 +23,7 @@ import {
   createTreeLayout,
   computedLayout,
   positionCoupleNodes,
+  expandGroupChanges,
   getVisibleNodesAndEdges,
   isCoupleId,
 } from '@/components/tree/layout'
@@ -73,8 +76,7 @@ export function useTreeState(
   const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set())
   const [showAllNodes, setShowAllNodes] = useState(true)
 
-  const viewingOptionsEnabled =
-    enableProgressiveDisclosure && allNodes.length > 6
+  const viewingOptionsEnabled = enableProgressiveDisclosure && allNodes.length > 6
 
   /**
    * Calculate visible nodes based on progressive disclosure settings
@@ -468,7 +470,12 @@ export function useTreeState(
   /**
    * React Flow nodes state
    */
-  const [treeNodes, setTreeNodes, onTreeNodesChange] = useNodesState(computedNodes)
+  const [treeNodes, setTreeNodes] = useNodesState(computedNodes)
+  const onTreeNodesChange = useCallback(
+    (changes: NodeChange[]) =>
+      setTreeNodes((current) => applyNodeChanges(expandGroupChanges(changes, current), current)),
+    [setTreeNodes]
+  )
   /**
    * React Flow edges state
    */
@@ -567,9 +574,6 @@ export function useTreeState(
         )
         coupleNodeEdges.forEach((coupleEdge) => {
           highlightedEdges.add(`${coupleEdge.source}->${coupleEdge.target}`)
-          currentEdges.forEach((e) => {
-            if (e.target === coupleEdge.source) highlightedEdges.add(`${e.source}->${e.target}`)
-          })
         })
       })
 

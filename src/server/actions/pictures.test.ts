@@ -34,7 +34,6 @@ vi.mock('@/server/utils', () => ({
   assertAuthenticated: vi.fn(),
   assertRole: vi.fn(),
   assertTreeWritable: vi.fn(),
-  slugify: vi.fn(),
   getChanges: vi.fn(),
   checkTreeAccess: vi.fn(),
   getUserById: vi.fn(),

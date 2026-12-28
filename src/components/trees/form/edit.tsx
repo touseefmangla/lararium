@@ -271,15 +271,13 @@ export const EditTree = ({ userId: currentUserId, tree }: EditTreeProps) => {
     ? deletionAvailableAt.getTime() <= Date.now()
     : false
   const formatDate = (date: Date) =>
-    new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric' }).format(
-      date
-    )
+    new Intl.DateTimeFormat(locale, { year: 'numeric', month: 'long', day: 'numeric' }).format(date)
 
   const form = useForm<FormValues>({
     resolver: zodResolver(CreateTreeSchema),
     defaultValues: {
       name: currentTree.name,
-      newsletter: currentTree.newsletter,
+      nameUr: currentTree.nameUr ?? '',
       members: currentTree.accesses?.map((a) => ({
         userId: a.userId,
         name: a.user.name,
@@ -292,7 +290,9 @@ export const EditTree = ({ userId: currentUserId, tree }: EditTreeProps) => {
   const { fields, append, remove } = useFieldArray({ control: form.control, name: 'members' })
 
   const treeName = form.watch('name')
-  const newsletter = form.watch('newsletter')
+  const treeNameUr = form.watch('nameUr')
+  const namesUnchanged =
+    treeName === currentTree.name && (treeNameUr ?? '').trim() === (currentTree.nameUr ?? '')
 
   /**
    * Handle async operations with loading state
@@ -417,7 +417,7 @@ export const EditTree = ({ userId: currentUserId, tree }: EditTreeProps) => {
     setCurrentTree(tree)
     form.reset({
       name: tree.name,
-      newsletter: tree.newsletter,
+      nameUr: tree.nameUr ?? '',
       members: tree.accesses?.map((a) => ({
         userId: a.userId,
         name: a.user.name,
@@ -434,19 +434,13 @@ export const EditTree = ({ userId: currentUserId, tree }: EditTreeProps) => {
       <p className="mb-4">{t_trees('tree-settings-description')} </p>
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} onKeyDown={(e) => checkKeyDown(e)}>
-          <Tabs.Root defaultValue="general">
+          <Tabs.Root defaultValue="general" dir={locale === 'ur' ? 'rtl' : 'ltr'}>
             <Tabs.List className="border-ocean-200/50 mb-4 flex border-b-2">
               <Tabs.Trigger
                 value="general"
                 className="border-ocean-100 text-ocean-300 px-4 py-2 text-sm font-semibold transition-colors data-[state=active]:border-b-2 data-[state=active]:font-bold"
               >
                 {t_trees('general-tab-label')}
-              </Tabs.Trigger>
-              <Tabs.Trigger
-                value="settings"
-                className="border-ocean-100 text-ocean-300 px-4 py-2 text-sm font-semibold transition-colors data-[state=active]:border-b-2 data-[state=active]:font-bold"
-              >
-                {t_trees('settings-tab-label')}
               </Tabs.Trigger>
               <Tabs.Trigger
                 value="members"
@@ -457,7 +451,7 @@ export const EditTree = ({ userId: currentUserId, tree }: EditTreeProps) => {
             </Tabs.List>
             <Tabs.Content value="general" className="space-y-4">
               <TypographyH5 className="mt-2">{t_trees('general-tab')}</TypographyH5>
-              <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-2 flex-col items-start rounded-xl border-2 p-3 text-left">
+              <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-2 flex-col items-start rounded-xl border-2 p-3 text-start">
                 <FormField
                   control={form.control}
                   name="name"
@@ -470,8 +464,29 @@ export const EditTree = ({ userId: currentUserId, tree }: EditTreeProps) => {
                       <FormControl className="mb-5 flex w-max">
                         <Input
                           {...field}
+                          dir="ltr"
                           placeholder={t_trees('name')}
                           className="w-auto"
+                          disabled={loading || treeLocked}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="nameUr"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t_trees('tree-name-ur')}</FormLabel>
+                      <FormControl className="mb-5 flex w-max">
+                        <Input
+                          {...field}
+                          value={field.value ?? ''}
+                          dir="rtl"
+                          lang="ur"
+                          className="font-urdu w-auto leading-[2.2]"
                           disabled={loading || treeLocked}
                         />
                       </FormControl>
@@ -484,7 +499,7 @@ export const EditTree = ({ userId: currentUserId, tree }: EditTreeProps) => {
               <div className="my-5">
                 <Button
                   type="submit"
-                  disabled={loading || treeLocked || treeName === currentTree.name}
+                  disabled={loading || treeLocked || namesUnchanged}
                   className="hover:bg-ocean-300 text-pale-ocean"
                 >
                   <div className="flex items-center space-x-3">
@@ -522,7 +537,7 @@ export const EditTree = ({ userId: currentUserId, tree }: EditTreeProps) => {
                       {t_trees('tree-pending-deletion')}
                     </span>
                   </div>
-                  <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-2 flex-col items-start rounded-xl border-2 p-3 text-left">
+                  <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean mb-2 flex-col items-start rounded-xl border-2 p-3 text-start">
                     <FormDescription className="text-sm opacity-70">
                       {t_trees('tree-deletion-info')}
                     </FormDescription>
@@ -576,46 +591,6 @@ export const EditTree = ({ userId: currentUserId, tree }: EditTreeProps) => {
                   </div>
                 </>
               )}
-            </Tabs.Content>
-            <Tabs.Content value="settings" className="space-y-4">
-              <TypographyH5 className="mt-2">{t_trees('settings-tab')}</TypographyH5>
-              <div className="border-ocean-200/50 shadow-center-sm bg-pale-ocean flex-col items-start rounded-xl border-2 p-3">
-                <FormField
-                  control={form.control}
-                  name="newsletter"
-                  render={() => (
-                    <FormItem>
-                      <FormLabel>{t_trees('tree-newsletter-weekly')}</FormLabel>
-                      <FormDescription className="mb-2 text-sm opacity-70">
-                        {t_trees('tree-newsletter-weekly-info')}
-                      </FormDescription>
-                      <FormControl>
-                        <StyledSelector
-                          types={['Enabled', 'Disabled'] as const}
-                          value={form.getValues('newsletter') ? 'Enabled' : 'Disabled'}
-                          setValue={(value) => form.setValue('newsletter', value === 'Enabled')}
-                          disabled={treeLocked}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
-              <div className="my-5">
-                <Button
-                  type="submit"
-                  disabled={loading || treeLocked || newsletter === currentTree.newsletter}
-                  className="hover:bg-ocean-300 text-pale-ocean"
-                >
-                  <div className="flex items-center space-x-3">
-                    {loading && <LoaderIcon size={16} className="animate-spin" />}
-                    <span className="text-sm font-bold">
-                      {loading ? t_common('updating') : t_common('update')}
-                    </span>
-                  </div>
-                </Button>
-              </div>
             </Tabs.Content>
             <Tabs.Content value="members" className="space-y-4">
               <TypographyH5 className="mt-2">{t_trees('tree-members-tab')}</TypographyH5>
